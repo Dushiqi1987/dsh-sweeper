@@ -12,15 +12,15 @@
 
 **扫描结果**：两档分开，无脑删一键清理，其余逐项勾选。
 
-![扫描结果：两档候选、真实路径与模型给出的原因](docs/store/scan.png)
+![扫描结果：两档候选、真实路径与模型给出的原因](https://raw.githubusercontent.com/Dushiqi1987/dsh-sweeper/HEAD/docs/store/scan.png)
 
 **模型复核**：一次调用给整份清单评档，清单外还发现的新候选也在这里。
 
-![模型复核：模型逐条给判定，有疑问的直接反问你](docs/store/model-review.png)
+![模型复核：模型逐条给判定，有疑问的直接反问你](https://raw.githubusercontent.com/Dushiqi1987/dsh-sweeper/HEAD/docs/store/model-review.png)
 
 **深度清理**：把某段对话的摘要发给你的模型，让它按上下文判断哪些文件已经没用了。
 
-![深度清理：按对话问模型，谁先返回先显示](docs/store/deep-sweep.png)
+![深度清理：按对话问模型，谁先返回先显示](https://raw.githubusercontent.com/Dushiqi1987/dsh-sweeper/HEAD/docs/store/deep-sweep.png)
 
 这三张由 `test/browser/` 的回放页在无头 Chrome 里渲染真实抓包得到；
 `test/screenshots.mjs` 保证 `screenshots.json` 里的路径都存在、都是横版 PNG —— 商店那排图是它读的。

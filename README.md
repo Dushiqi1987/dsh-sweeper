@@ -32,8 +32,18 @@
 dsh plugin add https://github.com/Dushiqi1987/dsh-sweeper/releases/latest/download/dsh-sweeper.tgz
 ```
 
-发布到 npm 之后也可以直接 `dsh plugin add dsh-sweeper`（npm 包同时喂给官方
-`dsh-plugin-catalog` 索引，插件商店里搜得到、显示版本号）。
+也可以直接从 npm 装：
+
+```bash
+dsh plugin add dsh-sweeper
+```
+
+npm 上这个包喂给官方 `dsh-plugin-catalog` 索引，插件商店里因此能显示版本号；
+Release 与 npm 的内容一致，选哪条都行。
+
+发版走 npm 的**暂存区**：CI 只负责 `npm stage publish`，最后一步要维护者用 2FA
+批准（`npm stage list` 看 id，`npm stage approve <id>`），所以一个被偷的 token
+没法直接把代码送到用户面前。
 
 ## 怎么用
 

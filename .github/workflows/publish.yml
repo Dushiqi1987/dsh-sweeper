@@ -1,8 +1,12 @@
 name: publish
 
-# Publishes to npm when a GitHub release is published, so the official
-# dsh-plugin-catalog index (which needs an npm package and a version) can list
-# the plugin. Nothing publishes on ordinary pushes.
+# Stages the package on npm when a GitHub release is published, so the official
+# dsh-plugin-catalog index (which needs an npm package and a version) can list it.
+#
+# Staging, not publishing: npm now defers proof-of-presence to a maintainer, so a
+# token in CI can only put the version in the staging area. Someone with 2FA then
+# approves it with `npm stage approve <stage-id>` or on npmjs.com. That is by
+# design - a stolen token cannot put code in front of users.
 on:
   release:
     types: [published]
@@ -19,15 +23,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           registry-url: https://registry.npmjs.org
+      # Staged publishing needs npm >= 11.15; the runner's bundled npm is older.
+      - run: npm install -g npm@12
       - run: node scripts/selfcheck.mjs
-      - name: Publish, unless the repository has no npm token yet
+      - name: Stage the release, unless the repository has no npm token yet
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "NPM_TOKEN is not configured; skipping the publish. The GitHub release is still installable."
+            echo "NPM_TOKEN is not configured; skipping the stage. The GitHub release is still installable."
             exit 0
           fi
-          npm publish --provenance --access public
+          npm stage publish --access public
+          echo "Staged. Approve it with 2FA: npm stage list, then npm stage approve <stage-id>."
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

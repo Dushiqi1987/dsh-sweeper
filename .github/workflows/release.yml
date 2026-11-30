@@ -37,6 +37,9 @@ jobs:
         with:
           node-version: 22
 
+      # Trusted publishing needs npm >= 11.5.1; the runner's bundled npm is older.
+      - run: npm install -g npm@12
+
       # The same suite CI runs. A release that fails these never tags a version.
       - name: Tests
         run: |
@@ -71,4 +74,20 @@ jobs:
             --title "v$version" \
             --generate-notes \
             --verify-tag
-          echo "released v$version; the publish workflow now pushes it to npm"
+          echo "released v$version"
+
+      # Published from this same job on purpose: a release created with the
+      # workflow's own GITHUB_TOKEN does not fire the `release: published` event
+      # (GitHub suppresses recursive triggers), so publish.yml would never run.
+      - name: Publish to npm
+        if: inputs.dry_run != 'true'
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm config set registry https://registry.npmjs.org/
+          if [ -n "$NPM_TOKEN" ]; then
+            npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+          fi
+          version=$(node -p "require('./package.json').version")
+          npm publish --access public
+          npm view "dsh-sweeper@$version" version dist.tarball

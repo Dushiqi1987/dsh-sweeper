@@ -1,12 +1,14 @@
 name: publish
 
-# Stages the package on npm when a GitHub release is published, so the official
+# Publishes the package to npm when a GitHub release is published, so the official
 # dsh-plugin-catalog index (which needs an npm package and a version) can list it.
 #
-# Staging, not publishing: npm now defers proof-of-presence to a maintainer, so a
-# token in CI can only put the version in the staging area. Someone with 2FA then
-# approves it with `npm stage approve <stage-id>` or on npmjs.com. That is by
-# design - a stolen token cannot put code in front of users.
+# Two ways in, in this order:
+#   1. npm trusted publishing (OIDC): no token in the repository at all. Requires a
+#      one-time "trusted publisher" entry on npmjs.com pointing at this workflow.
+#   2. an NPM_TOKEN secret, for accounts that have not set up trusted publishing.
+# If neither is configured the job fails loudly, because a release that silently
+# does not reach npm is worse than a red run.
 on:
   release:
     types: [published]
@@ -14,27 +16,37 @@ on:
 
 permissions:
   contents: read
-  id-token: write # provenance
+  id-token: write # trusted publishing and provenance
 
 jobs:
   npm:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
+          # No `registry-url`: it writes an .npmrc that forces token auth, which
+          # would defeat trusted publishing. The registry is set below instead.
           node-version: 22
-          registry-url: https://registry.npmjs.org
-      # Staged publishing needs npm >= 11.15; the runner's bundled npm is older.
+
+      # Trusted publishing needs npm >= 11.5.1; the runner's bundled npm is older.
       - run: npm install -g npm@12
+
       - run: node scripts/selfcheck.mjs
-      - name: Stage the release, unless the repository has no npm token yet
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "NPM_TOKEN is not configured; skipping the stage. The GitHub release is still installable."
-            exit 0
-          fi
-          npm stage publish --access public
-          echo "Staged. Approve it with 2FA: npm stage list, then npm stage approve <stage-id>."
+
+      - name: Publish to npm
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm config set registry https://registry.npmjs.org/
+          version=$(node -p "require('./package.json').version")
+          echo "publishing dsh-sweeper@$version"
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "using the NPM_TOKEN secret"
+            npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+            npm publish --access public
+          else
+            echo "no NPM_TOKEN; using npm trusted publishing (OIDC)"
+            npm publish --access public
+          fi

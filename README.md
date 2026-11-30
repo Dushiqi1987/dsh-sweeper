@@ -41,9 +41,30 @@ dsh plugin add dsh-sweeper
 npm 上这个包喂给官方 `dsh-plugin-catalog` 索引，插件商店里因此能显示版本号；
 Release 与 npm 的内容一致，选哪条都行。
 
-发版走 npm 的**暂存区**：CI 只负责 `npm stage publish`，最后一步要维护者用 2FA
-批准（`npm stage list` 看 id，`npm stage approve <id>`），所以一个被偷的 token
-没法直接把代码送到用户面前。
+### 发版
+
+发版是自动的：在 Actions 里跑 **release**（`gh workflow run release -f bump=patch`），
+它会跑完整测试、bump 版本、打 tag、发 GitHub Release，随后 **publish** 把这一版
+送到 npm。想先确认会发生什么，加 `-f dry_run=true`：只跑测试并打印新版本号，
+不打 tag、不发 Release。
+
+npm 那边用**受信任发布（trusted publishing）**，不需要在仓库里存 token，也不
+需要每次人工批准：发布时 GitHub Actions 用 OIDC 向 npm 换一张短期凭证，npm 据此
+签发 provenance。一次性配置在 npmjs.com：**package → Settings → Trusted
+publishing → Add publisher → GitHub Actions**，填
+
+| 字段 | 值 |
+| --- | --- |
+| Organization or user | `Dushiqi1987` |
+| Repository | `dsh-sweeper` |
+| Workflow filename | `publish.yml` |
+| Environment | 留空 |
+| Allowed actions | `npm publish` |
+
+配好之后每次 Release 都直接进 npm。没配也不要紧：`publish` 会先看仓库里有没有
+`NPM_TOKEN` secret，有就用 token 发，没有就走 OIDC，两者都不可用时这一步**故意
+失败**——一个悄悄没进 npm 的 Release 比一条红色流水线更难发现。
+
 
 ## 怎么用
 

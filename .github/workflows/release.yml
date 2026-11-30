@@ -58,7 +58,10 @@ jobs:
 
       - name: Bump, tag, release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A release created with the workflow's own GITHUB_TOKEN does not fire
+          # other workflows (GitHub suppresses recursive triggers), so the
+          # publish workflow would never run. RELEASE_TOKEN is a PAT for this repo.
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             npm version "${{ inputs.bump }}" -m "Release %s" --no-git-tag-version
@@ -74,20 +77,4 @@ jobs:
             --title "v$version" \
             --generate-notes \
             --verify-tag
-          echo "released v$version"
-
-      # Published from this same job on purpose: a release created with the
-      # workflow's own GITHUB_TOKEN does not fire the `release: published` event
-      # (GitHub suppresses recursive triggers), so publish.yml would never run.
-      - name: Publish to npm
-        if: inputs.dry_run != 'true'
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          npm config set registry https://registry.npmjs.org/
-          if [ -n "$NPM_TOKEN" ]; then
-            npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
-          fi
-          version=$(node -p "require('./package.json').version")
-          npm publish --access public
-          npm view "dsh-sweeper@$version" version dist.tarball
+          echo "released v$version; publish.yml now pushes it to npm"

@@ -77,4 +77,11 @@ jobs:
             --title "v$version" \
             --generate-notes \
             --verify-tag
-          echo "released v$version; publish.yml now pushes it to npm"
+
+          # The store install command points at
+          # releases/latest/download/dsh-sweeper.tgz, so every release needs that
+          # exact asset name. Without it the listing installs nothing.
+          tarball=$(npm pack --silent | tail -1)
+          mv "$tarball" dsh-sweeper.tgz
+          gh release upload "v$version" dsh-sweeper.tgz --clobber
+          echo "released v$version with dsh-sweeper.tgz; publish.yml now pushes it to npm"

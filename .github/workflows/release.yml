@@ -1,0 +1,74 @@
+name: release
+
+# One click (or `gh workflow run release -f bump=patch`) cuts a release:
+# bump, test, commit, tag, publish a GitHub release. The `publish` workflow then
+# publishes that version to npm through trusted publishing, so no maintainer
+# approval is needed after the one-time npm setup.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "which part of the version to bump"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      dry_run:
+        description: "run the tests and show the version, but do not tag or release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The same suite CI runs. A release that fails these never tags a version.
+      - name: Tests
+        run: |
+          node scripts/selfcheck.mjs
+          node scripts/preflight.mjs
+          node test/paths.mjs
+          node test/scan.mjs
+          node test/deep.mjs
+          node test/trash.mjs
+          node test/messages.mjs
+          node test/market-listing.mjs
+          node test/agent.mjs
+          node test/screenshots.mjs
+          node test/contract.mjs
+          (cd test && npm install --no-audit --no-fund && node harness.js)
+
+      - name: Bump, tag, release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm version "${{ inputs.bump }}" -m "Release %s" --no-git-tag-version
+            echo "dry run: would release $(node -p "require('./package.json').version"); nothing was tagged or published"
+            exit 0
+          fi
+          git config user.name "dsh-sweeper release bot"
+          git config user.email "actions@users.noreply.github.com"
+          npm version "${{ inputs.bump }}" -m "Release %s"
+          version=$(node -p "require('./package.json').version")
+          git push origin HEAD --follow-tags
+          gh release create "v$version" \
+            --title "v$version" \
+            --generate-notes \
+            --verify-tag
+          echo "released v$version; the publish workflow now pushes it to npm"

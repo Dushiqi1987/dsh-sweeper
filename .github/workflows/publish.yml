@@ -7,6 +7,8 @@ name: publish
 #   preview  — every merge into main that changes what gets packaged becomes
 #              0.0.0-preview.<run>.<sha> under the `preview` tag, so testers
 #              can install a snapshot without waiting for a release
+#   nightly  — one snapshot a day (09:00 Asia/Singapore) when the head commit
+#              does not have a preview yet, so quiet weeks still get a build
 #
 # The preview channel is deliberately commit-shaped: each version is a real
 # build of a real commit, never an empty bump.
@@ -19,10 +21,14 @@ on:
       channel:
         description: 'Which channel to publish'
         type: choice
-        options: [release, preview]
+        options: [release, preview, nightly]
         default: release
   push:
     branches: [main]
+  schedule:
+    # 01:00 UTC = 09:00 in Asia/Singapore. GitHub runs scheduled workflows from
+    # the default branch; a quiet repo is disabled after 60 days of no pushes.
+    - cron: '0 1 * * *'
 
 permissions:
   contents: read
@@ -110,6 +116,47 @@ jobs:
           npm config set registry https://registry.npmjs.org/
           sha=$(echo "${GITHUB_SHA}" | cut -c1-7)
           v="0.0.0-preview.${GITHUB_RUN_NUMBER}.${sha}"
+          npm pkg set version="$v"
+          echo "publishing dsh-sweeper@$v under the preview tag"
+          npm publish --tag preview --access public
+
+  nightly:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'nightly')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm install -g npm@12
+
+      - name: Is today's commit already published?
+        id: check
+        run: |
+          npm config set registry https://registry.npmjs.org/
+          msg=$(git log -1 --pretty=%s)
+          case "$msg" in
+            Release*) echo "skip=true" >> "$GITHUB_OUTPUT"; echo "head is a release commit"; exit 0 ;;
+          esac
+          sha=$(git rev-parse --short HEAD)
+          existing=$(npm view dsh-sweeper@preview version 2>/dev/null || true)
+          echo "preview currently points at: ${existing:-<none>}"
+          case "$existing" in
+            *".$sha") echo "skip=true" >> "$GITHUB_OUTPUT"; echo "already a preview for $sha" ;;
+            *) echo "skip=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - if: steps.check.outputs.skip == 'false'
+        run: node scripts/selfcheck.mjs
+
+      - name: Publish tonight's snapshot
+        if: steps.check.outputs.skip == 'false'
+        run: |
+          npm config set registry https://registry.npmjs.org/
+          sha=$(git rev-parse --short HEAD)
+          v="0.0.0-nightly.$(date -u +%Y%m%d).${sha}"
           npm pkg set version="$v"
           echo "publishing dsh-sweeper@$v under the preview tag"
           npm publish --tag preview --access public

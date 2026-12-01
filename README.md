@@ -54,6 +54,10 @@ dsh plugin add dsh-sweeper@preview
 `latest` 不受影响。只改测试、文档或 CI 的合并不会发——版本要对应一次真实改动，而不是
 为了让计数器动一下。手工触发：Actions → **publish** → Run workflow → `channel: preview`。
 
+另外每天 **09:00（Asia/Singapore）** 有一次兜底：如果当天还没有任何预览版本（`preview`
+标签指向的版本不以当前提交的短 SHA 结尾），就补发一个 `0.0.0-nightly.<日期>.<短SHA>`。
+同一天重复运行会自己跳过，不会重复发版；发版提交（`Release ...`）也跳过。
+
 ### 发版
 
 发版是自动的：在 Actions 里跑 **release**（`gh workflow run release -f bump=patch`），

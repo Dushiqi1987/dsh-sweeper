@@ -38,6 +38,7 @@ const swaps = [
   ['const [deepConsent, setDeepConsent] = useState(false)', `const [deepConsent, setDeepConsent] = useState(${seed('deepConsent', 'false')})`],
   ['const [deepErr, setDeepErr] = useState(null)', `const [deepErr, setDeepErr] = useState(${seed('deepErr', 'null')})`],
   ['const [deepSel, setDeepSel] = useState(() => new Set())', `const [deepSel, setDeepSel] = useState(${seed('deepSelected', 'new Set()')})`],
+  ['const [bgScan, setBgScan] = useState(null)', `const [bgScan, setBgScan] = useState(${seed('bgScan', 'null')})`],
 ]
 for (const [a, b] of swaps) {
   if (!src.includes(a)) throw new Error('seed anchor missing: ' + a)
@@ -146,6 +147,8 @@ const cases = [
   ['deepSkip', { status: 'ready', report, tab: 'deep', deepPlan: { week: 7, concurrency: 4, totalEstTokens: 0, skipped: 9, sessions: [] } }],
   ['deepSkip2', { status: 'ready', report, tab: 'deep', deepPlan: { ...deepPlan, skipped: 9 } }],
   ['deepLost', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'lost' }, deepErr: '后台已经没有这次分析的记录（DSH 可能重启过），返回的结果不会自己回来。' }],
+  ['scanning', { status: 'loading', report: null, bgScan: { pass: 1, done: 12, total: 46, startedAt: Date.now() } }],
+  ['scanningSecondPass', { status: 'loading', report: null, bgScan: { pass: 2, done: 44, total: 46, startedAt: Date.now() - 8000 } }],
 ]
 
 let failed = 0

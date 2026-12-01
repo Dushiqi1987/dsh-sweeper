@@ -84,6 +84,14 @@ try {
   // while the report held 19 reads as "everything was checked".
   ok(/报告共 \d+ 条，只发送了前 \d+ 条/.test(text), 'a truncated review says how many candidates were never sent')
 
+  // A pass belongs to the host, so a page opened while one is running must
+  // show its progress instead of a blank skeleton that says nothing.
+  const scanDom = await dumpDom(`http://127.0.0.1:${PORT}/?scanning=1&stop=700`)
+  const scanText = scanDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+  ok(/正在扫描/.test(scanText), 'a running pass is announced above the tabs')
+  ok(/第 2\/2 遍 · 31 \/ 46 个会话/.test(scanText), 'the banner counts the conversations it has walked')
+  ok(/不会从头再来/.test(scanText), 'the banner says leaving the page is safe')
+
   // Same rule for the deep pass: 40 candidates per conversation is the cap,
   // and the row must admit the rest were not sent.
   const deepDom = await dumpDom(`http://127.0.0.1:${PORT}/?mode=tab&tab=deep&stop=2000`)

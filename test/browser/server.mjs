@@ -92,6 +92,8 @@ function status() {
   }
 }
 
+let SCAN_STICKY = false
+
 function json(res, code, body) {
   const text = JSON.stringify(body)
   res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -102,6 +104,11 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://local')
   const p = url.pathname
   if (process.env.LOG_REQ === '1') console.log('REQ', req.method, p, url.searchParams.toString())
+
+  // Sticky: the page's own polling requests carry no query string, so a pass
+  // asked for on the page URL has to keep going for them too. Set here, before
+  // the static branch can return early.
+  if (url.searchParams.get('scanning') === '1') SCAN_STICKY = true
 
   // Error walkthrough: FAIL=report,deep,trash,start makes the chosen endpoints
   // misbehave so the error cards and retry affordances can be inspected.
@@ -131,6 +138,18 @@ const server = http.createServer(async (req, res) => {
     stats: { ...REPORT.stats, candidates: 0, sessions: 0, toolCalls: 0 },
     tiers: { safe: { count: 0, bytes: 0 }, unsure: { count: 0, bytes: 0 } } })
 
+  // A pass that never ends: ?scanning=1 keeps /status reporting progress, so
+  // the banner above the tabs can be read from a single DOM dump (a real pass
+  // would be over long before the virtual clock stops).
+  const SCANNING = process.env.SCANNING === '1' || SCAN_STICKY
+  if (p === '/plugins/dsh-sweeper/status') {
+    if (!SCANNING) return json(res, 200, { scanning: false, job: null, hasReport: true, ageMs: 4000, lastError: null })
+    return json(res, 200, {
+      scanning: true,
+      job: { pass: 2, done: 31, total: 46, startedAt: Date.now() - 9000, finishedAt: 0, ms: 9000 },
+      hasReport: true, ageMs: 9000, lastError: null,
+    })
+  }
   if (p === '/plugins/dsh-sweeper/report') {
     if (url.searchParams.get('stale')) STALE = url.searchParams.get('stale')
     if (boom('report', 500, 'scan failed while reading the session logs')) return

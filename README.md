@@ -85,6 +85,16 @@ publishing → Add publisher → GitHub Actions**，填
 - 一周内**被工具用过**的，不进列表（只在顶部「保护」里计数）。
 - 清理 = `rename` 进 `DSH_HOME/plugin-data/dsh-sweeper/trash/<批次>/`，并写 `manifest.json`；不调用 `unlink` 删用户文件。
 
+## 扫描在后台继续（v1.5）
+
+一次扫描要读几十上百段会话日志（本机约 10–20 秒）。它**属于宿主进程，不属于这个页面**：切到别的设置页、关掉侧边栏、去干活，扫描都不会停，读完后照样把报告发出来。
+
+重新打开时先问 `GET /status`，如果一遍正在跑，就按 `第 1/2 遍 · 12 / 46 个会话` 继续显示进度，而不是从 0 重来；页面每 900 ms 拉一次进度，扫描结束后自动把新报告渲染出来。横幅上写着一句话：「可以离开这个页面，扫描会在后台继续；回来时接着显示进度，不会从头再来。」
+
+具体实现只有三处：`lib/scan.js` 在每段会话上报 `onProgress({pass, done, total})`；`lib/index.js` 把它写进 `state.scanJob` 并由 `/status` 暴露；`lib/client.js` 在挂载时先读 `/status`、再决定是显示横幅还是直接读报告。`/report` 本身仍然阻塞到扫描结束（这样它的响应一定是完整的），所以页面必须并行去问 `/status`——否则刷新时只会看到一句「正在读取会话日志」。
+
+`test/browser/check.mjs` 用 `?scanning=1` 让回放服务的 `/status` 一直返回「进行中」，断言横幅、计数（`31 / 46`）和那句离开提示都在；`test/harness.js` 另有两个静态状态（`scanning`、`scanningSecondPass`）。
+
 ## 路由
 
 | 方法 | 路径 | 说明 |
@@ -98,6 +108,7 @@ publishing → Add publisher → GitHub Actions**，填
 | POST | `/plugins/dsh-sweeper/deep/start` | `{token, consent:true}`，启动深度分析（最多 4 段并发），立即返回 `jobId`；未带 `consent` 返回 400 |
 | GET | `/plugins/dsh-sweeper/deep/status` | 当前任务进度与已收集结果（客户端每 900ms 拉一次） |
 | POST | `/plugins/dsh-sweeper/deep/cancel` | `{jobId}`，停止派发新的对话，已返回的结果保留 |
+| GET | `/plugins/dsh-sweeper/status` | 正在跑的扫描：`{scanning, job:{pass,done,total,startedAt,finishedAt}, hasReport, ageMs}`；页面靠它显示后台进度 |
 | GET | `/plugins/dsh-sweeper/health` | 扫描状态 |
 
 POST 必须带 `x-dsh-sweeper: 1` 头（跨站请求无法携带自定义头，借此挡掉 CSRF）；`token` 与最近一次扫描绑定，过期或重扫后失效；选中「不确定」项时必须 `acknowledge: true`。

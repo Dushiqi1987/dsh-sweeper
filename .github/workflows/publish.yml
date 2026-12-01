@@ -1,18 +1,28 @@
 name: publish
 
-# Publishes the package to npm when a GitHub release is published, so the official
-# dsh-plugin-catalog index (which needs an npm package and a version) can list it.
+# Publishes to npm. Two channels share the trusted publisher configured on
+# npmjs.com (it is tied to this file name, so both jobs must live here):
 #
-# Two ways in, in this order:
-#   1. npm trusted publishing (OIDC): no token in the repository at all. Requires a
-#      one-time "trusted publisher" entry on npmjs.com pointing at this workflow.
-#   2. an NPM_TOKEN secret, for accounts that have not set up trusted publishing.
-# If neither is configured the job fails loudly, because a release that silently
-# does not reach npm is worse than a red run.
+#   release  — a published GitHub release becomes the `latest` version
+#   preview  — every merge into main that changes what gets packaged becomes
+#              0.0.0-preview.<run>.<sha> under the `preview` tag, so testers
+#              can install a snapshot without waiting for a release
+#
+# The preview channel is deliberately commit-shaped: each version is a real
+# build of a real commit, never an empty bump.
+
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Which channel to publish'
+        type: choice
+        options: [release, preview]
+        default: release
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -20,6 +30,7 @@ permissions:
 
 jobs:
   npm:
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'release')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,3 +61,55 @@ jobs:
             echo "no NPM_TOKEN; using npm trusted publishing (OIDC)"
             npm publish --access public
           fi
+
+  preview:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'preview')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # A merge that only touches tests, docs or CI does not need a snapshot.
+      # Release commits (the version bump the release workflow pushes) are
+      # skipped too, otherwise every release would mint a preview as well.
+      - name: Does this commit change what gets packaged?
+        id: diff
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          msg=$(git log -1 --pretty=%s)
+          case "$msg" in
+            Release*) echo "changed=false" >> "$GITHUB_OUTPUT"; echo "release commit; no preview"; exit 0 ;;
+          esac
+          echo "changed files:"
+          git diff --name-only HEAD^ HEAD | sed 's/^/  /'
+          if git diff --name-only HEAD^ HEAD | grep -Eq '^(lib/|package\.json$|cordis\.patch\.yml$|locale/|icon\.svg$|screenshots\.json$)'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "nothing installable changed; no preview"
+          fi
+
+      - if: steps.diff.outputs.changed == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - if: steps.diff.outputs.changed == 'true'
+        run: npm install -g npm@12
+
+      - if: steps.diff.outputs.changed == 'true'
+        run: node scripts/selfcheck.mjs
+
+      - name: Publish a preview snapshot
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          npm config set registry https://registry.npmjs.org/
+          sha=$(echo "${GITHUB_SHA}" | cut -c1-7)
+          v="0.0.0-preview.${GITHUB_RUN_NUMBER}.${sha}"
+          npm pkg set version="$v"
+          echo "publishing dsh-sweeper@$v under the preview tag"
+          npm publish --tag preview --access public

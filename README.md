@@ -41,6 +41,19 @@ dsh plugin add dsh-sweeper
 npm 上这个包喂给官方 `dsh-plugin-catalog` 索引，插件商店里因此能显示版本号；
 Release 与 npm 的内容一致，选哪条都行。
 
+### 预览版本
+
+合并进 `main` 且改动触及可安装内容（`lib/`、`package.json`、`cordis.patch.yml`、
+`locale/`、`icon.svg`、`screenshots.json`）时，`publish` 会自动发一个快照：
+
+```bash
+dsh plugin add dsh-sweeper@preview
+```
+
+版本号形如 `0.0.0-preview.123.abc1234`（工作流运行号 + 提交短 SHA），带 provenance，
+`latest` 不受影响。只改测试、文档或 CI 的合并不会发——版本要对应一次真实改动，而不是
+为了让计数器动一下。手工触发：Actions → **publish** → Run workflow → `channel: preview`。
+
 ### 发版
 
 发版是自动的：在 Actions 里跑 **release**（`gh workflow run release -f bump=patch`），

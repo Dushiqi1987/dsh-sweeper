@@ -249,3 +249,12 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   `61.3 MB .android-sdk/platform.zip`、`57.1 MB .android-sdk/build-tools.zip` 全部是规则扫描看不见的。
   `test/agent.mjs` 20 条断言覆盖工具边界与分层规则（反向验证：把 `discovered` 从 `unsure` 判据里
   去掉，`a discovered file is never in the one-click tier` 立刻红）。
+
+- **47 · 扫描「绑在页面上」：切走就以为白跑，回来又从头开始**。`/report` 要等整轮扫描结束才返回，
+  而页面只有这一个入口，所以离开设置页再回来时，看到的是一个新的加载状态，进度条回到零；用户无从
+  知道后台其实一直在跑。修法是把进度变成宿主的状态：`lib/scan.js` 每读一段会话就回调
+  `onProgress({pass, done, total})`，`lib/index.js` 把它记在 `state.scanJob` 上并由新的
+  `GET /status` 暴露，`lib/client.js` 挂载时先问 `/status`，有扫描在跑就显示横幅（第几遍、已读几段、
+  计时），每 900 ms 跟进一次，结束后再读报告。验证方式是回放服务的 `?scanning=1`：
+  `test/browser/check.mjs` 断言横幅、`第 2/2 遍 · 31 / 46 个会话` 与「不会从头再来」三句都在，
+  反向验证是去掉挂载时的那次 `/status` 请求——三条断言立刻红。

@@ -266,3 +266,12 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   「清单外文件共 N 个，只提交了前 M 个」。`test/review.mjs` 用假 LLM 覆盖三种情况（都为空不调模型、
   只有清单外文件仍调模型、两个上限都被截断且数字正确），反向验证是把早退条件改回 `if (!items.length)`
   ——`a hints-only report still calls the model` 立刻红。
+
+- **49 · 复核自动清理之后，缓存没有作废**。`/review` 在 `autoDelete` 下会把「无脑删」那一档直接移进
+  回收站，但这条分支没有调用 `noteDiskChanged()`——扫描 epoch 没变、已发布报告的时间没变、深度清理的
+  60 秒预演缓存也没清。后果是：用户刚复核完，切到「深度清理」还能看到那些已经进了回收站的文件，点下去
+  只会得到一串 `refused`；如果此时正好有一轮扫描在跑，它发布出来的列表也仍然包含这些文件。
+  修法是在搬完之后补一次失效调用（和 `/delete`、模型提议两条路径一致）。这类漏调用已经出现过两次，
+  所以新增 `test/bookkeeping.mjs` 做结构性守卫：`lib/index.js` 里每一个 `quarantine(` 调用，到下一个
+  `quarantine(` 之前必须出现 `noteDiskChanged()`；`restore(` 后必须出现 `forgetRestored(`。
+  反向验证：去掉这一行，守卫立刻在「move at line 533」上报红。

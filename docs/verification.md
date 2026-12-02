@@ -275,3 +275,11 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   所以新增 `test/bookkeeping.mjs` 做结构性守卫：`lib/index.js` 里每一个 `quarantine(` 调用，到下一个
   `quarantine(` 之前必须出现 `noteDiskChanged()`；`restore(` 后必须出现 `forgetRestored(`。
   反向验证：去掉这一行，守卫立刻在「move at line 533」上报红。
+
+- **50 · 移动失败时页面显示裸 errno**。`lib/trash.js` 在 `quarantine` 与 `restore` 的失败分支写
+  `reason: (err && err.code) || String(err)`，而客户端只翻译英文句子，于是回收站里点「恢复」遇到
+  权限/占用/磁盘满时，提示是 `恢复失败：EPERM`。修法是给 `errno` 一张句子表（`MOVE_ERRORS`：ENOENT /
+  EACCES / EPERM / EBUSY / ENOSPC / EISDIR / ENOTDIR / ENAMETOOLONG），在服务端就把代码翻成句子；客户端
+  再补六条中文映射，并对未列出的全大写代码兜底成「系统拒绝了这次操作（CODE）」。测试：`test/messages.mjs`
+  直接 `import { MOVE_ERRORS }` 逐条要求有中文映射（反向验证：删掉 EPERM 那条即红）；`test/trash.mjs`
+  断言 `moveReason({code:'EPERM'})` 得到句子、未知代码仍报原名、普通 Error 保留 message。

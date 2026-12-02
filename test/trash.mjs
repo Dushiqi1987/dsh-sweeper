@@ -13,7 +13,7 @@ import { keyOf } from './helpers.mjs'
 const root = await mkdtemp(join(tmpdir(), 'dsh-sweeper-trash-'))
 process.env.DSH_HOME = join(root, 'home')
 
-const { quarantine, restore, purge, listBatches, trashRoot, rejectionReason } = await import('../lib/trash.js')
+const { quarantine, restore, purge, listBatches, trashRoot, rejectionReason, moveReason } = await import('../lib/trash.js')
 const { normKey } = await import('../lib/paths.js')
 
 const fails = []
@@ -109,6 +109,10 @@ check('purging the same batch twice answers missing the second time',
   check('quarantining nothing is a client error',
     (await statusOf(() => quarantine([]))) === 400)
 }
+
+check('a bare errno becomes a sentence', moveReason({ code: 'EPERM' }) === 'permission denied while moving the file')
+check('an unknown errno still names itself', moveReason({ code: 'EWHATEVER' }) === 'EWHATEVER')
+check('a plain error keeps its message', moveReason(new Error('boom')) === 'Error: boom')
 
 await rm(root, { recursive: true, force: true })
 console.log(fails.length ? '\nFAIL\n- ' + fails.join('\n- ') : '\ntrash OK')

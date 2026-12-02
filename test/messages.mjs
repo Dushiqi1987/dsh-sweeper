@@ -47,4 +47,21 @@ if (unmapped.length) {
   console.log('\nAdd a Chinese entry to REASONS in lib/client.js for each line above.')
   process.exit(1)
 }
+// A move can also fail with a bare errno. Those are not string literals in a
+// fail(...) call, so the scan above cannot see them; walk the table instead.
+const { MOVE_ERRORS } = await import('../lib/trash.js')
+const unmappedCodes = Object.entries(MOVE_ERRORS)
+  .filter(([, sentence]) => !reasons.some(([re]) => re.test(sentence)))
+if (unmappedCodes.length) {
+  for (const [code, sentence] of unmappedCodes) console.log('  ✗ unmapped errno ' + code + ': ' + sentence)
+  console.log('\nAdd a Chinese entry to REASONS for each sentence above.')
+  process.exit(1)
+}
+
+const clientSrc = read('../lib/client.js')
+if (!/\^\[A-Z\]\[A-Z0-9_\]\{2,\}\$/.test(clientSrc)) {
+  console.log('  ✗ the client has no fallback for an unknown errno code')
+  process.exit(1)
+}
+
 console.log('messages pass OK')

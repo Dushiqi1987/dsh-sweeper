@@ -108,7 +108,11 @@ const server = http.createServer(async (req, res) => {
   // Sticky: the page's own polling requests carry no query string, so a pass
   // asked for on the page URL has to keep going for them too. Set here, before
   // the static branch can return early.
-  if (url.searchParams.get('scanning') === '1') SCAN_STICKY = true
+  const scanParam = url.searchParams.get('scanning')
+  if (scanParam === '1') SCAN_STICKY = true
+  // A later scenario must be able to switch the sticky scan off again, or one
+  // assertion poisons every dump that follows it.
+  if (scanParam === '0') SCAN_STICKY = false
 
   // Error walkthrough: FAIL=report,deep,trash,start makes the chosen endpoints
   // misbehave so the error cards and retry affordances can be inspected.

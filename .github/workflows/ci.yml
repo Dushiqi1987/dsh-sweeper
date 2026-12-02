@@ -42,7 +42,7 @@ jobs:
         run: node scripts/preflight.mjs
 
       - name: Path rules, deep-clean pool, quarantine bookkeeping, message coverage, review caps
-        run: node test/paths.mjs && node test/scan.mjs && node test/deep.mjs && node test/trash.mjs && node test/messages.mjs && node test/market-listing.mjs && node test/review.mjs
+        run: node test/paths.mjs && node test/scan.mjs && node test/deep.mjs && node test/trash.mjs && node test/messages.mjs && node test/market-listing.mjs && node test/review.mjs && node test/bookkeeping.mjs
 
       # The store strip is built by the awesome-list probe from `screenshots.json`
       # at the repository root. A renamed file there fails silently (the market

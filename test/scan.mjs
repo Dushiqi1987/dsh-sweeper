@@ -71,6 +71,23 @@ try {
       _internal.relKey('SRC/Deep/Probe.MJS') !== want)
   }
 
+  // A scan that cannot tell which conversations are running must stop, not
+  // assume none are: an empty set lets a live conversation's files through.
+  const noService = await _internal.liveSessionIds({ get: () => undefined }).then(() => null, (e) => e)
+  check('a missing session service stops the scan', noService && noService.status === 503, String(noService && noService.status))
+  check('the refusal says what it could not tell',
+    !!(noService && /still running/.test(noService.message)), noService && noService.message)
+
+  const boom = await _internal.liveSessionIds({ get: () => ({ list() { throw new Error('nope') } }) }).then(() => null, (e) => e)
+  check('a session service that throws stops the scan', boom && boom.status === 503, String(boom && boom.status))
+
+  const ids = new Set(['session-a'])
+  const many = await _internal.liveSessionIds({ get: () => ({ list: () => ['session-a', { id: 'session-b' }, { header: { id: 'session-c' } }, {}] }) })
+  check('live ids are read from strings, id fields and headers',
+    many.size === 3 && many.has('session-b') && many.has('session-c'), [...many].join(','))
+  const asyncOk = await _internal.liveSessionIds({ get: () => ({ list: () => Promise.resolve(ids) }) })
+  check('an async list is awaited', asyncOk.has('session-a'))
+
 } finally {
   await rm(root, { recursive: true, force: true })
 }

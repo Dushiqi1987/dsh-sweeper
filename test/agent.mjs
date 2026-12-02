@@ -6,6 +6,16 @@ import path from 'node:path'
 import { makeFsTools, rootsFor } from '../lib/fs-tools.js'
 import { parseVerdict, insideWorkspace, looksLikePath } from '../lib/deep-agent.js'
 import { vetDeepResult } from '../lib/deep.js'
+import { runAgentLoop } from '../lib/agent.js'
+
+// node 14 (the oldest host runtime) has no AbortController; the loop only needs
+// the shape, and this file never actually aborts.
+if (typeof globalThis.AbortController !== 'function') {
+  globalThis.AbortController = class {
+    constructor() { this.signal = { aborted: false, addEventListener() {}, removeEventListener() {} } }
+    abort() { this.signal.aborted = true }
+  }
+}
 
 let failures = 0
 function check(name, ok, detail) {
@@ -103,6 +113,40 @@ const byName = new Map(tools.map((t) => [t.name, t]))
   const session = { id: 's1', title: 't', cwd: tmp, ageDays: 9, _candidates: [] }
   const veto = await vetDeepResult(session, { sweep: [{ id: path.join(tmp, 'missing.txt'), reason: 'x' }], optional: [] })
   check('a path that no longer exists is rejected', veto.rejected.length === 1, veto.rejected)
+}
+
+// --- the loop's budget ------------------------------------------------------
+// A model that keeps calling tools until the turns run out never answers. The
+// caller has to be able to tell that apart from "it looked and found nothing".
+const fakeCtx = (turns) => ({
+  get: (name) => name === 'llm' ? {
+    prepareCall: async () => ({
+      config: {},
+      stream: async function* () {
+        const turn = turns.shift()
+        if (!turn) { yield { type: 'block-end', block: { type: 'text', text: 'S i1 | done' } }; return }
+        yield { type: 'block-end', block: { type: 'tool-call', id: 'c' + Math.random(), name: 'list_dir', arguments: JSON.stringify({ path: tmp }) } }
+      },
+    }),
+  } : null,
+})
+const loopOpts = (turns, extra) => ({
+  system: 'test', goal: 'go', route: { provider: 'p', model: 'm' },
+  tools: makeFsTools({ roots: [tmp] }), ...extra,
+})
+
+{
+  const r = await runAgentLoop(fakeCtx([1, 1, 1]), loopOpts([1, 1, 1], { maxTurns: 2, maxCalls: 9 }))
+  check('a loop that runs out of turns is marked unfinished', r.finished === false && r.exhausted === 'turns', r)
+  check('the turn count is reported, not hidden', r.turns === 2, r.turns)
+}
+{
+  const r = await runAgentLoop(fakeCtx([1, 1]), loopOpts([1, 1], { maxTurns: 4, maxCalls: 1 }))
+  check('a refused tool call is marked as a call-budget cut', r.exhausted === 'calls' && r.calls === 1, { calls: r.calls, exhausted: r.exhausted })
+}
+{
+  const r = await runAgentLoop(fakeCtx([]), loopOpts([], { maxTurns: 4, maxCalls: 4 }))
+  check('a plain answer is finished and not cut', r.finished === true && r.exhausted === null && /S i1/.test(r.text), r)
 }
 
 try { fs.rmSync(tmp, { recursive: true, force: true }) } catch { /* temp only */ }

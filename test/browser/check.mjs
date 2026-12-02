@@ -7,6 +7,7 @@
 // the DOM after the virtual clock has run past the refresh.
 
 import { spawn } from 'node:child_process'
+import * as http from 'node:http'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -92,6 +93,7 @@ try {
   ok(/正在扫描/.test(scanText), 'a running pass is announced above the tabs')
   ok(/第 2\/2 遍 · 31 \/ 46 个会话/.test(scanText), 'the banner counts the conversations it has walked')
   ok(/不会从头再来/.test(scanText), 'the banner says leaving the page is safe')
+  await new Promise((resolve) => http.get(`http://127.0.0.1:${PORT}/status?scanning=0`, (r) => { r.resume(); r.on('end', resolve) }).on('error', resolve))
 
   // Same rule for the deep pass: 40 candidates per conversation is the cap,
   // and the row must admit the rest were not sent.
@@ -99,6 +101,11 @@ try {
   const deepText = deepDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
   ok(/另有 12 个没发送给模型/.test(deepText), 'the deep row admits the candidates it did not send')
   ok(/日志过长，只读了前面一部分/.test(deepText), 'a very long log says it was only read in part')
+  // The cut-short note only exists on a finished row, so this one has to run the
+  // analysis instead of just looking at the plan.
+  const doneDom = await dumpDom(`http://127.0.0.1:${PORT}/?mode=deep&stop=7000`)
+  const doneText = doneDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+  ok(/到工具上限，结论可能不全/.test(doneText), 'a conversation cut off by the tool budget says so')
 
   // Empty walkthrough: with nothing to clean the page must say one thing, not
   // two empty sections sitting under a "it is clean" card.

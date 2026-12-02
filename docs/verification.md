@@ -283,3 +283,15 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   再补六条中文映射，并对未列出的全大写代码兜底成「系统拒绝了这次操作（CODE）」。测试：`test/messages.mjs`
   直接 `import { MOVE_ERRORS }` 逐条要求有中文映射（反向验证：删掉 EPERM 那条即红）；`test/trash.mjs`
   断言 `moveReason({code:'EPERM'})` 得到句子、未知代码仍报原名、普通 Error 保留 message。
+
+- **51 · 工具预算用完却没答案，页面显示「完成 0 项」**。`lib/agent.js` 的循环跑满
+  `maxTurns` 就退出，`finished` 一直是 false，但 `deep-agent` 把它丢掉了，`deep.js` 拿
+  `parseVerdict(结果文本)` 得到空结论——于是这一行和「模型看过、确实没有垃圾」长得一模一样。
+  修法：循环把 `exhausted`（`turns` / `calls`）与 `finished` 一起返回；`auditWithTools` 透传；
+  `runDeep` 遇到「没 finished 且一条判定都没有」时抛错，走既有的单提示词兜底（仍然给用户结果），
+  有判定但被截断时在行上标 `cutShort`。页面在这类行尾部显示「· 到工具上限，结论可能不全」。
+  测试：`test/agent.mjs` 用假 LLM 造三种情况（跑到轮数上限、工具调用被预算拒绝、正常作答），断言
+  `finished`/`exhausted`/`turns`；反向验证去掉 `exhausted='turns'` 那行立刻红。回放层在
+  `test/browser/fixtures.mjs` 给一行加 `cutShort`，`check.mjs` 断言页面出现该提示。
+  另外发现回放服务的 `SCAN_STICKY` 是全局的：`?scanning=1` 之后的每个 dump 都被当成「正在扫描」，
+  后面所有断言都在看错误的页面状态。加了 `?scanning=0` 供检查脚本复位。

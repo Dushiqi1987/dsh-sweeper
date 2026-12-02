@@ -295,3 +295,17 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   `test/browser/fixtures.mjs` 给一行加 `cutShort`，`check.mjs` 断言页面出现该提示。
   另外发现回放服务的 `SCAN_STICKY` 是全局的：`?scanning=1` 之后的每个 dump 都被当成「正在扫描」，
   后面所有断言都在看错误的页面状态。加了 `?scanning=0` 供检查脚本复位。
+
+- **52 · 分不清哪些对话在跑，也照样出候选**。`lib/scan.js` 把「取正在运行的会话」
+  包在 `try { … } catch { /* best effort */ }` 里：`sessions` 服务缺失、`list()` 抛错、
+  甚至返回的不是数组，`liveIds` 都是空集，于是**正在运行的对话写过的文件失去活体保护**，
+  只要够七天就会进「无脑删」。这与 `planDeep` 的 fail-closed 不是一套标准。
+  修法：抽出 `liveSessionIds(ctx)` 并 `await`，服务缺失或列不出来就抛 503
+  （「…so whether a conversation is still running cannot be told」），扫不动就不出报告；
+  同时 `idOf` 接受裸字符串、接受 Set/Promise 等可迭代返回（原来 `['session-a']` 这种
+  返回会被静默丢成空集，同样是 fail-open）。
+  测试：`test/scan.mjs` 新增 5 条（缺服务 503、list 抛错 503、字符串/id/header 三种形状、
+  async list 被 await），反向验证把 `catch` 改回「吞掉」即红。
+  顺带发现**文案契约测试本身有盲区**：`test/messages.mjs` 只抓 `throw new Error('…')`，
+  而带状态码的错误写成 `throw Object.assign(new Error('…'), { status })`——恰好是用户最容易
+  撞见的那类 503/400。改成抓任意 `new Error('…')` 后从 48 条涨到 56 条，并补上 `route not found:`。

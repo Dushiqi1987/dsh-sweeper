@@ -318,3 +318,13 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   报告页保留原有的详细卡片，避免重复。
   测试：回放检查新增一台 `FAIL=report` 的服务，用 `?mode=tab&tab=deep` 取 DOM，断言出现
   「扫描失败」「重试扫描」且不再出现「等待扫描」。反向验证：还原成只在报告页渲染 → 三条断言全红。
+
+- **54 · 日志读到一半失败，被当成「这段对话是空的」**。`lib/deep.js` 的 `readAll` 把
+  `handle.read` 的异常 `catch` 成 `{ events, truncated: events.length > 0 }`：如果**第一页**
+  就读不出来，`events` 为空、`truncated` 为 false，`describeSession` 接着 `if (!events.length) return null`——
+  计划里这段对话直接消失，既不进 `unreadable`，也不进候选，用户只会觉得「它没东西可清」。
+  修法：失败时返回 `failed: true`；`describeSession` 在 `failed && events.length === 0` 时抛
+  `SWEEPER_UNREADABLE`，由 `planDeep` 计入 `unreadable`，页面显示「N 段日志读不出来」；
+  读到一部分后失败仍按 `truncated` 处理（摘要会说明只覆盖了前面）。
+  测试：`test/deep.mjs` 新增三条（首屏失败 → `SWEEPER_UNREADABLE`、`readAll` 标记 `failed`、
+  读满一页后失败 → `truncated`）；改前三条全红。

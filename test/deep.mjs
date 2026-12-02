@@ -231,6 +231,27 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
   let code = ''
   try { await _internal.describeSession({}, broken, { header: { id: 'session-c' } }) } catch (e) { code = e.code }
   check('an unopenable log is marked SWEEPER_UNREADABLE', code === 'SWEEPER_UNREADABLE', 'code=' + code)
+
+  // A log that opens but stops mid-read is not an empty conversation. If the
+  // failure is swallowed, the planner treats it as "nothing to clean" and the
+  // row disappears without a word.
+  const stopsAtOnce = { open: async (id) => ({ id, read: async () => { throw new Error('corrupt') }, close: async () => {} }) }
+  let stopCode = null
+  try { await _internal.describeSession({}, stopsAtOnce, { header: { id: 'session-d' } }) } catch (e) { stopCode = e.code }
+  check('a log that fails on its first page is SWEEPER_UNREADABLE', stopCode === 'SWEEPER_UNREADABLE', 'code=' + stopCode)
+
+  const readFail = await _internal.readAll({ read: async () => { throw new Error('corrupt') } })
+  check('a failed read is reported as failed, not as empty', readFail.failed === true && readFail.events.length === 0,
+    JSON.stringify({ failed: readFail.failed, events: readFail.events.length }))
+
+  const fullPage = Array.from({ length: 2000 }, (_, i) => ({ type: 'step/end', time: i }))
+  const half = { open: async (id) => ({ id, read: async (off) => {
+    if (off) throw new Error('corrupt')
+    return { events: fullPage }
+  }, close: async () => {} }) }
+  const partial = await _internal.describeSession({}, half, { header: { id: 'session-e' } })
+  check('a log that fails after a page is marked truncated', !!partial && partial.truncated === true,
+    JSON.stringify(partial && { truncated: partial.truncated, events: partial.events }))
 }
 
 // Vetting: the model only sees ids, so every id has to survive a second look

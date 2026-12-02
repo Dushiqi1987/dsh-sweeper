@@ -309,3 +309,12 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   顺带发现**文案契约测试本身有盲区**：`test/messages.mjs` 只抓 `throw new Error('…')`，
   而带状态码的错误写成 `throw Object.assign(new Error('…'), { status })`——恰好是用户最容易
   撞见的那类 503/400。改成抓任意 `new Error('…')` 后从 48 条涨到 56 条，并补上 `route not found:`。
+
+- **53 · 扫描失败，只有「扫描结果」那一页知道**。错误卡片写在 `ReportPanel` 里，而面板只在
+  `tab === 'report'` 时挂载；用户在「深度清理」或「回收站」页时，头部三张统计卡写的是
+  「等待扫描」，除此以外什么都没有——一次已经失败的扫描，看起来像一次还没开始的扫描。
+  修法：页面级 `scanFailed`（`status === 'error'`）时统计卡副文案改「扫描失败」，并在
+  `tab !== 'report'` 时于页签下方渲染同一张错误卡（含「重试扫描」），文案标明「没有文件被移动」；
+  报告页保留原有的详细卡片，避免重复。
+  测试：回放检查新增一台 `FAIL=report` 的服务，用 `?mode=tab&tab=deep` 取 DOM，断言出现
+  「扫描失败」「重试扫描」且不再出现「等待扫描」。反向验证：还原成只在报告页渲染 → 三条断言全红。

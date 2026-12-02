@@ -19,7 +19,7 @@ const root = dirname(here)
 
 // Files that call into fs / compare keys. Add a file here when it starts doing so.
 const FILES = [
-  'test/agent.mjs','test/deep.mjs', 'test/trash.mjs', 'test/paths.mjs', 'test/scan.mjs']
+  'test/agent.mjs','test/deep.mjs', 'test/trash.mjs', 'test/paths.mjs', 'test/scan.mjs', 'test/review.mjs']
 
 const FS_CALL = /\b(?:writeFile|readFile|appendFile|mkdir|mkdtemp|rm|rmSync|unlink|symlink|statSync|lstatSync|existsSync|quarantine|restore|purge|scan|planDeep|vetDeepResult|candidatesOf)\b/
 

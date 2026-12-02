@@ -159,6 +159,26 @@ try {
   } finally {
     lostServer.kill()
   }
+  // A scan that failed must say so on every tab. It used to be rendered only
+  // inside the report panel, so on the deep tab the header said "等待扫描"
+  // forever and nothing else: a dead pass looked like one that never started.
+  const failServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: { ...process.env, PORT: String(PORT + 4), FAIL: 'report' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let failReady = false
+  failServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) failReady = true })
+  try {
+    for (let i = 0; i < 50 && !failReady; i++) await wait(100)
+    if (!failReady) throw new Error('failing replay server did not start')
+    const failDom = await dumpDom(`http://127.0.0.1:${PORT + 4}/?mode=tab&tab=deep&stop=3000`)
+    const failText = failDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/扫描失败/.test(failText), 'a failed scan is named as a failure, not as a pending one')
+    ok(/重试扫描/.test(failText), 'the failure offers a retry')
+    ok(!/等待扫描/.test(failText), 'no stat keeps claiming it is still waiting')
+  } finally {
+    failServer.kill()
+  }
 } catch (e) {
   fails.push(String(e && e.message ? e.message : e))
   console.log('FAIL ' + e.message)

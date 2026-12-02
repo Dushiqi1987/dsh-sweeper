@@ -1,0 +1,105 @@
+// Node 14 (the version DSH bundles) has no AbortController; the host does.
+if (typeof globalThis.AbortController !== 'function') {
+  globalThis.AbortController = class {
+    constructor() {
+      this.signal = { aborted: false, addEventListener() {}, removeEventListener() {} }
+    }
+    abort() {
+      this.signal.aborted = true
+    }
+  }
+}
+
+// The review pass has two sections and two caps. A clean workspace can have
+// zero candidates and still have files the scan never saw, and both lists can
+// be longer than what the model is allowed to read. This checks that the model
+// still runs in the first case, and that the second case is reported instead of
+// quietly shrinking the answer.
+import { review } from '../lib/review.js'
+
+let failures = 0
+function ok(cond, name, extra) {
+  if (cond) {
+    console.log('  ✓ ' + name)
+  } else {
+    failures += 1
+    console.log('  ✗ ' + name + (extra === undefined ? '' : ' [' + JSON.stringify(extra) + ']'))
+  }
+}
+
+function fakeCtx(answer, calls) {
+  const llm = {
+    prepareCall: async () => {
+      calls.n += 1
+      calls.last = true
+      return {
+        config: { provider: 'test', model: 'test-model' },
+        stream: async function* () {
+          yield { type: 'text-delta', text: answer }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+  }
+  return {
+    get(name) {
+      if (name === 'llm') return llm
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-model' }) }
+      return null
+    },
+  }
+}
+
+const hint = (i) => ({ key: 'D:\\tmp\\old-' + i + '.bin', path: 'D:\\tmp\\old-' + i + '.bin', size: 1024 * (i + 1), ageDays: 40 + i })
+
+// 1. Nothing to review at all: the model must not be called.
+{
+  const calls = { n: 0 }
+  const out = await review(fakeCtx('S x1 | never sent', calls), { items: [], hints: [] })
+  ok(calls.n === 0, 'an empty report does not call the model', calls.n)
+  ok(out.reviewed === 0 && out.hintsTotal === 0, 'an empty report reports zero work', out)
+}
+
+// 2. Zero candidates but hints exist: the model still gets the B section.
+{
+  const calls = { n: 0 }
+  const out = await review(fakeCtx('A x1 | 旧构建产物\nS x2 | 可能还要用', calls), {
+    items: [],
+    hints: [hint(0), hint(1)],
+  })
+  ok(calls.n === 1, 'a hints-only report still calls the model', calls.n)
+  ok(out.reviewed === 0, 'a hints-only report reviewed no candidates', out.reviewed)
+  ok((out.proposals.sweep || []).length === 1, 'the sweep proposal survives translation', out.proposals)
+  ok((out.proposals.optional || []).length === 1, 'the optional proposal survives translation', out.proposals)
+  ok(out.hints === 2 && out.hintsTotal === 2 && out.hintsSkipped === 0, 'nothing was dropped', out)
+}
+
+// 3. Both caps: candidates and hints are truncated, and the count says so.
+{
+  const calls = { n: 0 }
+  const items = Array.from({ length: 120 }, (_, i) => ({
+    key: 'D:\\w\\junk-' + i + '.tmp',
+    path: 'D:\\w\\junk-' + i + '.tmp',
+    tier: 'safe',
+    kind: 'scratch',
+    size: 100 + i,
+    ageDays: 30,
+    uses: 0,
+    failed: false,
+  }))
+  const hints = Array.from({ length: 100 }, (_, i) => hint(i))
+  const out = await review(fakeCtx('S i1 | 临时文件', calls), { items, hints })
+  ok(out.reviewed === 100, 'candidates are capped at the send limit', out.reviewed)
+  ok(out.skipped === 20, 'the unread candidates are counted', out.skipped)
+  ok(out.hints === 80, 'hints are capped at the send limit', out.hints)
+  ok(out.hintsTotal === 100 && out.hintsSkipped === 20, 'the unread hints are counted', {
+    total: out.hintsTotal,
+    skipped: out.hintsSkipped,
+  })
+}
+
+if (failures) {
+  console.log('\n' + failures + ' check(s) failed')
+  process.exit(1)
+}
+console.log('\nreview OK')

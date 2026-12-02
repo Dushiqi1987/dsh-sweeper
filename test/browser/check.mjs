@@ -83,6 +83,7 @@ try {
   // The model only ever reads the first 100 candidates. Saying "reviewed 7"
   // while the report held 19 reads as "everything was checked".
   ok(/报告共 \d+ 条，只发送了前 \d+ 条/.test(text), 'a truncated review says how many candidates were never sent')
+  ok(/清单外文件共 96 个，只提交了前 80 个/.test(text), 'the review says how many outside files it did not send')
 
   // A pass belongs to the host, so a page opened while one is running must
   // show its progress instead of a blank skeleton that says nothing.

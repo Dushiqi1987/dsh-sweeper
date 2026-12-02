@@ -258,3 +258,11 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   计时），每 900 ms 跟进一次，结束后再读报告。验证方式是回放服务的 `?scanning=1`：
   `test/browser/check.mjs` 断言横幅、`第 2/2 遍 · 31 / 46 个会话` 与「不会从头再来」三句都在，
   反向验证是去掉挂载时的那次 `/status` 请求——三条断言立刻红。
+- **48 · 「没有候选」被当成「没事可做」**。模型复核在 `lib/review.js` 开头写着 `if (!items.length) return`，
+  于是扫描结果为 0 条、但清单外还有几十个可疑文件时（本机就出现过 `items 0 / hints 160`），复核直接
+  返回空结果、连模型都没调，页面显示「看过 0 条」，用户以为模型看过了。同一处还有第二个缺口：清单外
+  文件有 80 个上限，被截掉的数量从不报告。修法是让早退条件变成「候选和清单外文件都为空」，提示词按段
+  拼接（只有 B 段时明确告诉模型只回答 B 段），返回值补 `hintsTotal` / `hintsSkipped`，结果卡片多一行
+  「清单外文件共 N 个，只提交了前 M 个」。`test/review.mjs` 用假 LLM 覆盖三种情况（都为空不调模型、
+  只有清单外文件仍调模型、两个上限都被截断且数字正确），反向验证是把早退条件改回 `if (!items.length)`
+  ——`a hints-only report still calls the model` 立刻红。

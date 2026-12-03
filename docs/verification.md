@@ -362,3 +362,12 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   `makeFsTools` 接受可注入的 `lstat`，让测试能在「所有文件都可读」的机器上触发失败分支。
   测试：`test/agent.mjs` 建 junction 断言两条提示都存在，再用抛 `EACCES` 的 `lstat` 断言
   「1 个条目读不出来」；把两条提示去掉立刻 4 条变红。
+
+- **59 · 读不出来的日志，没有影响「无脑删」档**。`lib/scan.js` 已经把打不开的会话记进 `unreadable`，
+  页面也写着「已整体跳过（fail-closed）」——但 `tier` 照旧计算：一段日志读不出来，它可能用过任何文件，
+  这些文件仍然可以直接一键清理。文案承诺的 fail-closed 与行为不一致，方向也正好相反。
+  修法：新增 `guardUnreadable(items, unreadableCount)`，只要 `unreadable.length > 0` 就把所有 `safe`
+  降为 `unsure`，理由写「有 N 段会话日志读不出来，无法确认它们有没有用过这个文件」，`stats.demoted`
+  记数量，页面在提示里写明降级了多少条。
+  测试：`test/scan.mjs` 断言「全都读得到时不变」「有洞时 safe 降级且带原因」「unsure 原样不动」；
+  把 `it.tier = 'unsure'` 去掉立刻变红。

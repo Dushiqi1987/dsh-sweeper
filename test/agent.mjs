@@ -52,6 +52,17 @@ const byName = new Map(tools.map((t) => [t.name, t]))
   check('find_files honours a wildcard', out.includes('deep.txt') && !out.includes('small.md'), out)
 }
 {
+  // A walk that hits its cap must say so: "no file matched" plus a silent stop
+  // makes the model believe the tree is empty.
+  const wide = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-wide-'))
+  for (let i = 0; i < 500; i++) fs.writeFileSync(path.join(wide, 'f' + String(i).padStart(4, '0') + '.dat'), 'x')
+  const tools2 = makeFsTools({ roots: [wide], deny: [] })
+  const walk = await tools2.find(x => x.name === 'find_files')
+  const out = walk.run({ path: wide, minBytes: 1024 * 1024, depth: 1 })
+  check('a walk that stops at the entry cap says so', /walked only the first 400 entries/.test(out), out.slice(-160))
+  fs.rmSync(wide, { recursive: true, force: true })
+}
+{
   let refused = false
   try { await byName.get('list_dir').run({ path: elsewhere }) } catch (err) { refused = /outside the directories/i.test(err.message) }
   check('a path outside the roots is refused', refused)

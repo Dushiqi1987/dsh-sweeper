@@ -336,3 +336,13 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   没有列出」，空状态也说明每轮有上限、下轮「重新估算」会轮到它们。
   测试：`test/deep.mjs` 用 26 段假会话（3 段有候选、23 段只有工作目录）断言 `24 + more 2`、
   候选多的排前面、`totalEstTokens` 只算保留下来的行；把 `more` 改回 0 立刻变红。
+
+- **56 · 读不到的路径被当成「不存在」**。`lib/deep.js` 的 `candidatesOf` 里 `statSync` 失败一律
+  `return`：文件被删掉（ENOENT）确实该忽略，但权限/占用（EACCES/EPERM）的路径**还在盘上**，
+  这一趟判断不了它，页面却只给一个更短的清单，用户无从知道「有东西没被看」。
+  修法：`stat` 可注入；第二次 stat 仍失败且代码是 `EACCES`/`EPERM` 时计入 `denied`，
+  挂在返回数组上（非枚举），`planDeep` 汇总 `deniedFiles` 并给每行 `denied`，`planView` 透出，
+  页面写「另有 N 个路径读不到，没有检查」。
+  测试：`test/deep.mjs` 用注入 stat（EACCES/ENOENT 各一条）断言 `denied === 1` 且只剩可读的那条；
+  回放 fixtures 给 `session-1e39c0aa` 加 `denied: 1`、`/deep/plan` 加 `deniedFiles: 3`，
+  `check.mjs` 断言出现「另有 1 个路径读不到，没有检查」。

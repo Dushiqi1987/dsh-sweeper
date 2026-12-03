@@ -353,6 +353,29 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
   fs.rmSync(dir, { recursive: true, force: true })
 }
 
+// ------------------------------------------------- paths we were not allowed to look at
+{
+  const dir = fs.mkdtempSync(fsPath.join(os.tmpdir(), 'sw-deny-'))
+  const locked = fsPath.join(dir, '.scratch', 'locked.mjs')
+  const vanished = fsPath.join(dir, '.scratch', 'vanished.mjs')
+  const fine = fsPath.join(dir, '.scratch', 'fine.mjs')
+  const err = (code) => Object.assign(new Error(code), { code })
+  const stat = (p) => {
+    if (normKey(p) === normKey(locked)) throw err('EACCES')
+    if (normKey(p) === normKey(vanished)) throw err('ENOENT')
+    return { isFile: () => true, size: 10, mtimeMs: 1000 }
+  }
+  const info = { artifacts: [
+    { path: locked, tool: 'write', time: 1 },
+    { path: vanished, tool: 'write', time: 2 },
+    { path: fine, tool: 'write', time: 3 },
+  ], spill: [] }
+  const got = _internal.candidatesOf(info, {}, { stat })
+  check('a path the file system refuses to stat is counted, not hidden', got.denied === 1, String(got.denied))
+  check('a file that disappeared is not reported as unreadable', got.length === 1 && got[0].path === fine, got.map((x) => x.path).join(','))
+  fs.rmSync(dir, { recursive: true, force: true })
+}
+
 // ---------------------------------------------------------------- plan cap
 {
   const dir = fs.mkdtempSync(fsPath.join(os.tmpdir(), 'sw-plan-'))

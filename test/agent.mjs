@@ -104,6 +104,21 @@ const byName = new Map(tools.map((t) => [t.name, t]))
     check('find_files calls an unreadable directory a directory', /1 directory could not be read/.test(walked), walked)
     check('find_files does not call an unreadable directory an entry', !/entry could not be read/.test(walked), walked)
   }
+
+  // Package-manager caches swallow the walk budget without saying so: a model
+  // that walked 400 entries inside node_modules believes it saw the tree.
+  {
+    const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-cache-'))
+    fs.mkdirSync(path.join(proj, 'node_modules'))
+    fs.writeFileSync(path.join(proj, 'node_modules', 'dep.bin'), Buffer.alloc(4096))
+    fs.mkdirSync(path.join(proj, '.gradle'))
+    fs.writeFileSync(path.join(proj, '.gradle', 'cache.bin'), Buffer.alloc(4096))
+    fs.writeFileSync(path.join(proj, 'app.js'), 'x')
+    const cacheTools = makeFsTools({ roots: [proj], deny: [] })
+    const out = await cacheTools.find((t) => t.name === 'find_files').run({ path: proj, depth: 4 })
+    check('find_files stays out of package caches', !out.includes('dep.bin') && !out.includes('cache.bin'), out)
+    check('find_files says how many cache directories it skipped', /2 cache or build directories were not searched/.test(out), out)
+  }
 }
 {
   // A walk that hits its cap must say so: "no file matched" plus a silent stop

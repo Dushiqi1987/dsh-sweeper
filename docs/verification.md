@@ -378,3 +378,15 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   `makeFsTools` 再接受可注入的 `readdir`，让这条分支在测试里可触发。
   测试：`test/agent.mjs` 注入对 `locked/` 抛 `EACCES` 的 `readdir`，断言出现「1 个目录读不出来」
   且不出现「条目读不出来」；把措辞改回 entry 立刻变红。
+
+## 61. `find_files` 吃光预算却没说是缓存目录干的
+
+`lib/fs-tools.js` 的 `SKIP` 只挡了 `node_modules` 等少数目录，`.pnpm-store`/`.gradle`/`.m2`/`.cargo`/`.turbo`
+这些包管理器缓存照样被遍历；400 条预算常常在第 3 层就耗尽，模型看到的是「没有匹配」或一份被截断的清单，
+而它并不知道自己是在缓存里打转。
+
+修法：`SKIP` 扩到 21 项，walk 里单独计数 `skippedDirs`，结果末尾写「N 个缓存或构建目录没有搜」，与
+`links` / `unreadableDirs` / `entries` 三条提示并列。
+
+测试：`test/agent.mjs` 在临时目录造 `node_modules/dep.bin` 与 `.gradle/cache.bin`，断言两者不出现在结果里、
+且出现「2 个缓存或构建目录没有搜」；把 `'.gradle'` 从 `SKIP` 删掉立刻变红。

@@ -346,3 +346,11 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   测试：`test/deep.mjs` 用注入 stat（EACCES/ENOENT 各一条）断言 `denied === 1` 且只剩可读的那条；
   回放 fixtures 给 `session-1e39c0aa` 加 `denied: 1`、`/deep/plan` 加 `deniedFiles: 3`，
   `check.mjs` 断言出现「另有 1 个路径读不到，没有检查」。
+
+- **57 · 工具遍历被上限截断，却说「没找到」**。`lib/fs-tools.js` 的 `find_files` 有 `MAX_WALK = 400`
+  的遍历预算，超过就悄悄 `return`：模型拿到的是「no file matched」或一份普通清单，
+  它没有理由再往下找——于是「这棵树里没有大文件」成了一个凭空的结论。
+  修法：走到上限时置 `capped`，输出末尾追加「walked only the first 400 entries (cap);
+  narrow the path or lower depth to see the rest」，零命中时改说「capped before any match」。
+  测试：`test/agent.mjs` 造 500 个文件、`depth: 1`、`minBytes: 1 MB` 断言出现该句；
+  去掉提示即变红。

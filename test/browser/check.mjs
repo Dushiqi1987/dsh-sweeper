@@ -102,6 +102,9 @@ try {
   ok(/另有 12 个没发送给模型/.test(deepText), 'the deep row admits the candidates it did not send')
   ok(/另有 6 段没有列出/.test(deepText), 'the deep plan says how many conversations it left out')
   ok(/另有 1 个路径读不到，没有检查/.test(deepText), 'a row admits the paths it was not allowed to look at')
+  const linkDom = await dumpDom(`http://127.0.0.1:${PORT}/?mode=tab&tab=report&stop=1500`)
+  ok(/github\.com\/Dushiqi1987\/dsh-sweeper\/issues\/new/.test(linkDom), 'the page links to the issue tracker')
+  ok(/点个 star|点个 star 支持一下/.test(linkDom), 'the page asks for a star')
   ok(/日志过长，只读了前面一部分/.test(deepText), 'a very long log says it was only read in part')
   // The cut-short note only exists on a finished row, so this one has to run the
   // analysis instead of just looking at the plan.

@@ -176,7 +176,7 @@ const server = http.createServer(async (req, res) => {
     if (EMPTY) return json(res, 200, { sessions: [], skipped: 0, week: 7, concurrency: 4, totalEstTokens: 0 })
     const sessions = REAL ? realSessions : SESSIONS
     const totalEstTokens = sessions.reduce((n, s) => n + (s.estTokens || 0), 0)
-    return json(res, 200, { sessions, skipped: 9, week: 7, concurrency: REAL ? REAL.concurrency : 4, totalEstTokens })
+    return json(res, 200, { sessions, skipped: 9, more: 6, week: 7, concurrency: REAL ? REAL.concurrency : 4, totalEstTokens })
   }
   if (p === '/plugins/dsh-sweeper/deep/start' && req.method === 'POST') {
     if (boom('start', 502, 'model call failed: provider returned 502')) return

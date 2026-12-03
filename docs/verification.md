@@ -328,3 +328,11 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   读到一部分后失败仍按 `truncated` 处理（摘要会说明只覆盖了前面）。
   测试：`test/deep.mjs` 新增三条（首屏失败 → `SWEEPER_UNREADABLE`、`readAll` 标记 `failed`、
   读满一页后失败 → `truncated`）；改前三条全红。
+
+- **55 · 超过 24 段闲置对话时，第 25 段起直接消失**。`lib/deep.js` 的 `planDeep` 在循环里
+  `if (sessions.length >= limit) break`：上限内先到的先留，且是在**排序之前**截断，
+  页面显示「16 段」时无从判断这是全部还是被截过的前 16 段。修法：先收集、按候选数/隐藏数/
+  闲置天数排序，再 `slice(0, limit)`，返回值加 `more`，`planView` 透出，页面写「另有 N 段
+  没有列出」，空状态也说明每轮有上限、下轮「重新估算」会轮到它们。
+  测试：`test/deep.mjs` 用 26 段假会话（3 段有候选、23 段只有工作目录）断言 `24 + more 2`、
+  候选多的排前面、`totalEstTokens` 只算保留下来的行；把 `more` 改回 0 立刻变红。

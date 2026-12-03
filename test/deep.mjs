@@ -353,6 +353,40 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
   fs.rmSync(dir, { recursive: true, force: true })
 }
 
+// ---------------------------------------------------------------- plan cap
+{
+  const dir = fs.mkdtempSync(fsPath.join(os.tmpdir(), 'sw-plan-'))
+  const old = Date.now() - 30 * 24 * 3600 * 1000
+  const rows = []
+  for (let i = 0; i < 26; i++) {
+    const id = 'session-cap-' + i
+    const target = fsPath.join(dir, 'cap-' + i + '.mjs')
+    fs.writeFileSync(target, 'x')
+    // the first three conversations own a scratch file; the rest only own their cwd
+    const writes = i < 3 ? [{ type: 'tool/call', time: old + 1000, data: { turn: 1, step: 1, callId: 'c' + i, name: 'write', arguments: JSON.stringify({ file_path: target }) } }] : []
+    rows.push({
+      id,
+      events: [
+        { type: 'session', time: old, id, cwd: dir, createdAt: old },
+        { type: 'session/title', time: old + 1, data: { title: 'conversation ' + i } },
+        ...writes,
+      ],
+    })
+  }
+  const byId = new Map(rows.map((r) => [r.id, r.events]))
+  const persistence = {
+    list: async () => rows.map((r) => ({ header: { id: r.id, cwd: dir, createdAt: old } })),
+    open: async (id) => ({ read: async (off, len) => ({ events: off ? [] : byId.get(id) }), close: async () => {} }),
+  }
+  const ctx = { get: (k) => (k === 'sessionPersistence' ? persistence : k === 'sessions' ? { list: () => [] } : null) }
+  const plan = await planDeep(ctx, { now: Date.now(), limit: 24 })
+  check('the plan is capped at the limit', plan.sessions.length === 24, String(plan.sessions.length))
+  check('the plan says how many conversations it left out', plan.more === 2, String(plan.more))
+  check('the conversations with the most candidates rank first', plan.sessions[0].candidates > 0 && plan.sessions[23].candidates === 0, plan.sessions.map((x) => x.candidates).join(','))
+  check('the token estimate covers only the rows that will be sent', plan.totalEstTokens === plan.sessions.reduce((n, x) => n + x.estTokens, 0))
+  fs.rmSync(dir, { recursive: true, force: true })
+}
+
 check('_internal exposes the pieces the host uses', typeof _internal.describeSession === 'function' && typeof _internal.candidatesOf === 'function')
 
 console.log(fails.length ? '\nFAIL\n- ' + fails.join('\n- ') : '\ndeep pass OK')

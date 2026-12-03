@@ -371,3 +371,10 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   记数量，页面在提示里写明降级了多少条。
   测试：`test/scan.mjs` 断言「全都读得到时不变」「有洞时 safe 降级且带原因」「unsure 原样不动」；
   把 `it.tier = 'unsure'` 去掉立刻变红。
+
+- **60 · 读不进去的目录被说成「条目」**。`lib/fs-tools.js` 的 `find_files` 在 `readdirSync` 失败时
+  `unreadable += 1`，输出统一写「N 个条目读不出来」：模型会去核对一个并不存在的文件路径，
+  而真正没打开的是一个目录。修法：分开计数 `unreadableDirs`，输出「N 个目录读不出来」；
+  `makeFsTools` 再接受可注入的 `readdir`，让这条分支在测试里可触发。
+  测试：`test/agent.mjs` 注入对 `locked/` 抛 `EACCES` 的 `readdir`，断言出现「1 个目录读不出来」
+  且不出现「条目读不出来」；把措辞改回 entry 立刻变红。

@@ -84,6 +84,26 @@ const byName = new Map(tools.map((t) => [t.name, t]))
   check('list_dir says how many entries it could not read', /1 entry could not be read/.test(out), out)
   const walked = await blind.find((t) => t.name === 'find_files').run({ path: hide })
   check('find_files says how many entries it could not read', /1 entry could not be read/.test(walked), walked)
+
+  // A directory that cannot be listed is not an "entry": saying "1 entry could
+  // not be read" sends the model to re-check a file path that does not exist.
+  {
+    const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-dirs-'))
+    fs.mkdirSync(path.join(tree, 'locked'))
+    fs.writeFileSync(path.join(tree, 'locked', 'inner.bin'), Buffer.alloc(2048))
+    fs.writeFileSync(path.join(tree, 'top.txt'), 'x')
+    const blindDirs = makeFsTools({
+      roots: [tree],
+      deny: [],
+      readdir: (target) => {
+        if (String(target).endsWith('locked')) { const err = new Error('denied'); err.code = 'EACCES'; throw err }
+        return fs.readdirSync(target)
+      },
+    })
+    const walked = await blindDirs.find((t) => t.name === 'find_files').run({ path: tree })
+    check('find_files calls an unreadable directory a directory', /1 directory could not be read/.test(walked), walked)
+    check('find_files does not call an unreadable directory an entry', !/entry could not be read/.test(walked), walked)
+  }
 }
 {
   // A walk that hits its cap must say so: "no file matched" plus a silent stop

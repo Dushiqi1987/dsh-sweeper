@@ -51,6 +51,40 @@ const byName = new Map(tools.map((t) => [t.name, t]))
   const out = await byName.get('find_files').run({ path: tmp, pattern: '*.txt', depth: 3 })
   check('find_files honours a wildcard', out.includes('deep.txt') && !out.includes('small.md'), out)
 }
+
+{
+  // A listing that drops links or unreadable entries without saying so reads as
+  // "that is everything in here" — the same failure the deep pass keeps making.
+  const hide = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-hide-'))
+  fs.writeFileSync(path.join(hide, 'plain.txt'), 'x')
+  const linkTarget = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-hide-target-'))
+  let linked = true
+  try { fs.symlinkSync(linkTarget, path.join(hide, 'linked'), 'junction') }
+  catch { try { fs.symlinkSync(linkTarget, path.join(hide, 'linked')) } catch { linked = false } }
+  const hideTools = makeFsTools({ roots: [hide], deny: [] })
+  const listHide = hideTools.find((t) => t.name === 'list_dir')
+  const walkHide = hideTools.find((t) => t.name === 'find_files')
+  if (linked) {
+    const out = await listHide.run({ path: hide })
+    check('list_dir says how many links it did not follow', /1 symbolic link not followed/.test(out), out)
+    const walked = await walkHide.run({ path: hide })
+    check('find_files says how many links it did not follow', /1 symbolic link not followed/.test(walked), walked)
+  } else {
+    console.log('  - link checks skipped: this machine cannot create a symlink')
+  }
+  const blind = makeFsTools({
+    roots: [hide],
+    deny: [],
+    lstat: (target) => {
+      if (String(target).endsWith('plain.txt')) { const err = new Error('denied'); err.code = 'EACCES'; throw err }
+      return fs.lstatSync(target)
+    },
+  })
+  const out = await blind.find((t) => t.name === 'list_dir').run({ path: hide })
+  check('list_dir says how many entries it could not read', /1 entry could not be read/.test(out), out)
+  const walked = await blind.find((t) => t.name === 'find_files').run({ path: hide })
+  check('find_files says how many entries it could not read', /1 entry could not be read/.test(walked), walked)
+}
 {
   // A walk that hits its cap must say so: "no file matched" plus a silent stop
   // makes the model believe the tree is empty.

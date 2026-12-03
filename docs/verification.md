@@ -354,3 +354,11 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
   narrow the path or lower depth to see the rest」，零命中时改说「capped before any match」。
   测试：`test/agent.mjs` 造 500 个文件、`depth: 1`、`minBytes: 1 MB` 断言出现该句；
   去掉提示即变红。
+
+- **58 · 列表少了几行，却不说少了什么**。`lib/fs-tools.js` 的 `list_dir` 对每个条目
+  `try { lstatSync } catch { continue }`，遇到符号链接也直接 `continue`：一个满是链接的目录
+  会显示成空的，一个读不到的文件会显示成不存在。模型据此得出的「这目录里没有东西」是错的。
+  修法：两个工具都数 `links` 与 `unreadable`，输出末尾写「… N 个链接未跟随」「… N 个条目读不出来」；
+  `makeFsTools` 接受可注入的 `lstat`，让测试能在「所有文件都可读」的机器上触发失败分支。
+  测试：`test/agent.mjs` 建 junction 断言两条提示都存在，再用抛 `EACCES` 的 `lstat` 断言
+  「1 个条目读不出来」；把两条提示去掉立刻 4 条变红。

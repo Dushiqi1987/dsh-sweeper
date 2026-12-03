@@ -59,6 +59,22 @@ try {
   check('a relative mention maps to the artefact suffix key',
     _internal.relKey('src/deep/probe.mjs') === want,
     _internal.relKey('src/deep/probe.mjs') + ' vs ' + want)
+
+  // A log we could not open is a hole in the evidence: a file that looks unused
+  // here may have been used by the conversation we failed to read. The page
+  // already claimed "fail-closed", so the tier has to follow it.
+  {
+    const items = [
+      { tier: 'safe', reasons: ['临时目录里的脚本/产物'] },
+      { tier: 'unsure', reasons: ['临时目录'] },
+    ]
+    const none = _internal.guardUnreadable(items, 0)
+    check('nothing changes when every log could be read', none === 0 && items[0].tier === 'safe' && items[1].tier === 'unsure')
+    const moved = _internal.guardUnreadable(items, 2)
+    check('a safe item is demoted when a log could not be read', moved === 1 && items[0].tier === 'unsure', items[0])
+    check('the demotion says why', /2 .*读不出来/.test(items[0].reasons[items[0].reasons.length - 1]), items[0].reasons)
+    check('items already outside the one-click tier are untouched', items[1].tier === 'unsure' && items[1].reasons.length === 1)
+  }
   check('mixed separators map to the same key',
     _internal.relKey('src\\deep\\probe.mjs') === want)
   check('a bare file name is not a relative reference',

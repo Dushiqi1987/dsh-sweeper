@@ -149,13 +149,20 @@ const cases = [
   ['deepLost', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'lost' }, deepErr: '后台已经没有这次分析的记录（DSH 可能重启过），返回的结果不会自己回来。' }],
   ['scanning', { status: 'loading', report: null, bgScan: { pass: 1, done: 12, total: 46, startedAt: Date.now() } }],
   ['scanningSecondPass', { status: 'loading', report: null, bgScan: { pass: 2, done: 44, total: 46, startedAt: Date.now() - 8000 } }],
+  ['purgeDamaged', {
+    status: 'ready', report, tab: 'trash',
+    trash: { root: 'C:\\x', batches: [] },
+    dialog: { kind: 'purge', batchId: 'mreplay4-dddddd', count: 2000, countCapped: true, bytes: 512000, damaged: true },
+  }, { expect: [/至少 2,000 个文件/, /清单读不出来/] }],
 ]
 
 let failed = 0
-for (const [name, s] of cases) {
+for (const [name, s, checks] of cases) {
   global.__SEED = s
   try {
     const html = renderToString(React.createElement(captured))
+    const missing = ((checks && checks.expect) || []).filter((re) => !re.test(html))
+    if (missing.length) throw new Error('missing text: ' + missing.map(String).join(', '))
     if (!html || html.length < 200) throw new Error('render produced ' + html.length + ' chars')
     const bad = html.match(/.{0,30}(undefined|NaN|\[object Object\]).{0,30}/)
     console.log((bad ? 'WARN ' : 'PASS ') + name.padEnd(10), String(html.length).padStart(5) + ' chars' + (bad ? '  ← ' + bad[0] : ''))

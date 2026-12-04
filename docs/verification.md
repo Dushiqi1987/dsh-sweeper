@@ -440,3 +440,13 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 防线：新增 `test/route-fields.mjs`，从 `lib/client.js` 正则抽出所有 `review.<field>`，再在 `lib/index.js`
 的 `/review` 200 响应字面量里逐条查找（接受 `field:` 或简写 `field,` / `field }`）。删掉任何一条会立刻报
 `the review response never sends: <field>`；本轮它先红后绿，正是发现这个 bug 的方式。
+
+## 66. 最后一屏（永久删除）把下限写成了总数
+
+`countFiles` 对损坏批次最多数 2,000 个文件并返回 `capped: true`，回收站列表据此写「至少 2,000 个文件」。
+但点「彻底删除」后，弹窗用的是 `dialog.count` 裸值：没带 `countCapped`，也没过 `fmtNum`——实际有 40,000 个文件时，
+永久删除前的最后一屏写着「2000 个文件」。
+
+修法：`onPurge` 传 `countCapped`；弹窗描述改 `(capped ? '至少 ' : '') + fmtNum(count) + ' 个文件 · ' + fmtBytes(bytes)`，
+和列表同一口径。SSR 用例 `purgeDamaged`（回收站列表留空，只渲染弹窗）断言「至少 2,000 个文件」「清单读不出来」，
+去掉前缀立刻 `missing text: /至少 2,000 个文件/`。

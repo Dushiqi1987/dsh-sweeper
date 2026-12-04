@@ -428,3 +428,15 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 
 测试：`test/trash.mjs` 造 6 个文件，`countFiles(dir, 4)` 得 `{count:4, capped:true}`、`countFiles(dir,10)` 得
 `{count:6, capped:false}`；回放检查断言页面出现「至少 2,000 个文件」。删掉上限判断，第一条立刻变红。
+
+## 65. 提示词说了「清单不完整」，页面却永远显示「共 N 个」
+
+上一轮给 `review()` 加了 `hintsCapped`，客户端据此显示「清单外文件至少 N 个……磁盘上还有更多没有列出来」。
+但 `/review` 路由是手工拼响应对象的白名单，`hintsCapped` 没被加进去——真实运行时页面拿到 `undefined`，
+永远走「共 N 个」那条分支，只有回放夹具里能看见新文案。
+
+修法：响应里补 `hintsCapped: out.hintsCapped === true`。
+
+防线：新增 `test/route-fields.mjs`，从 `lib/client.js` 正则抽出所有 `review.<field>`，再在 `lib/index.js`
+的 `/review` 200 响应字面量里逐条查找（接受 `field:` 或简写 `field,` / `field }`）。删掉任何一条会立刻报
+`the review response never sends: <field>`；本轮它先红后绿，正是发现这个 bug 的方式。

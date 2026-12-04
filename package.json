@@ -69,6 +69,7 @@
     "contract": "node test/contract.mjs",
     "messages": "node test/messages.mjs",
     "listing": "node test/market-listing.mjs",
-    "shots": "node test/screenshots.mjs"
+    "shots": "node test/screenshots.mjs",
+    "fields": "node test/route-fields.mjs"
   }
 }

@@ -417,3 +417,14 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 测试：`test/scan.mjs` 造 165 个 40 天前的文件断言 `length === 160 && truncated === true`，另一个目录断言
 `truncated !== true`；`test/review.mjs` 断言 `hintsCapped` 与提示词里的「还有更多没有列出来」；回放检查断言页面
 出现「磁盘上还有更多没有列出来」。把 `truncated` 的赋值删掉，前两条立刻变红。
+
+## 64. 回收站清单损坏时，每次刷新都递归数整棵树
+
+`countFiles` 对损坏批次做无限递归统计，而 `/trash` 每次轮询都会调用它。一个装了 3 万个文件的损坏批次，
+会让回收站页每次刷新都走一遍磁盘；用户看到的是页面卡顿，而不是「批次很大」。
+
+修法：`countFiles(dir, cap = 2000)` 改成有预算的迭代遍历，数到上限即返回 `{ count, capped: true }`；
+`listBatches` 透出 `countCapped`，页面写「至少 2,000 个文件」；`purge` 仍用同一函数（只要数字，不要精确）。
+
+测试：`test/trash.mjs` 造 6 个文件，`countFiles(dir, 4)` 得 `{count:4, capped:true}`、`countFiles(dir,10)` 得
+`{count:6, capped:false}`；回放检查断言页面出现「至少 2,000 个文件」。删掉上限判断，第一条立刻变红。

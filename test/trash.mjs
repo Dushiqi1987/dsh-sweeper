@@ -13,7 +13,7 @@ import { keyOf } from './helpers.mjs'
 const root = await mkdtemp(join(tmpdir(), 'dsh-sweeper-trash-'))
 process.env.DSH_HOME = join(root, 'home')
 
-const { quarantine, restore, purge, listBatches, trashRoot, rejectionReason, moveReason } = await import('../lib/trash.js')
+const { quarantine, restore, purge, listBatches, trashRoot, rejectionReason, moveReason, countFiles } = await import('../lib/trash.js')
 const { normKey } = await import('../lib/paths.js')
 
 const fails = []
@@ -144,6 +144,18 @@ check('purging the same batch twice answers missing the second time',
   const back = await restore(half)
   check('a batch that never folded still restores', back.restored === 1, JSON.stringify(back))
   check('the restored bytes are the original bytes', (await readFile(original, 'utf8')) === 'bytes')
+}
+
+// A damaged batch is recounted on every /trash poll; without a cap a batch
+// holding tens of thousands of files turns the trash tab into a disk walk.
+{
+  const dir = join(root, 'count-cap')
+  await mkdir(dir, { recursive: true })
+  for (let i = 0; i < 6; i++) await writeFile(join(dir, 'c-' + i + '.bin'), 'x')
+  const capped = await countFiles(dir, 4)
+  check('counting stops at the cap', capped.count === 4 && capped.capped === true, JSON.stringify(capped))
+  const whole = await countFiles(dir, 10)
+  check('counting below the cap is exact', whole.count === 6 && whole.capped === false, JSON.stringify(whole))
 }
 
 check('a bare errno becomes a sentence', moveReason({ code: 'EPERM' }) === 'permission denied while moving the file')

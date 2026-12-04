@@ -139,6 +139,7 @@ try {
   const trashText = trashDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
   ok(/模型建议/.test(trashText), 'a model-proposal batch is labelled in Chinese')
   ok(!/model proposal/.test(trashText), 'no raw English note leaks into the bin')
+  ok(/至少 2,000 个文件/.test(trashText), 'a damaged batch states a capped count as at least')
 
   // The permanent-delete dialog used to ship literal markdown (**无法恢复**),
   // which renders as two asterisks around the most important word on screen.

@@ -8,11 +8,12 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const { _internal } = await import('../lib/scan.js')
+const { collectHints } = _internal
 
 const fails = []
 const check = (name, ok, detail) => {
@@ -110,3 +111,26 @@ try {
 
 console.log(fails.length ? '\nFAIL\n- ' + fails.join('\n- ') : '\nscan pass OK')
 process.exitCode = fails.length ? 1 : 0
+
+// The hint walk stops at 160 files; if it stops silently the review tab says
+// "there are 160 files outside the list" as if that were the whole truth.
+{
+  const dir = await mkdtemp(join(tmpdir(), 'sw-hints-'))
+  for (let i = 0; i < 165; i++) {
+    const f = join(dir, 'old-' + i + '.bin')
+    await writeFile(f, 'x')
+    const old = new Date(Date.now() - 40 * 86_400_000)
+    await utimes(f, old, old)
+  }
+  const hints = collectHints([dir], new Map(), Date.now() - 7 * 86_400_000, Date.now())
+  check('the hint walk stops at its limit', hints.length === 160, 'len=' + hints.length)
+  check('a stopped hint walk says it stopped', hints.truncated === true)
+
+  const small = await mkdtemp(join(tmpdir(), 'sw-hints2-'))
+  const one = join(small, 'old.bin')
+  await writeFile(one, 'x')
+  const old = new Date(Date.now() - 40 * 86_400_000)
+  await utimes(one, old, old)
+  const few = collectHints([small], new Map(), Date.now() - 7 * 86_400_000, Date.now())
+  check('a complete hint walk does not claim truncation', few.length === 1 && few.truncated !== true)
+}

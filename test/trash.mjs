@@ -110,6 +110,42 @@ check('purging the same batch twice answers missing the second time',
     (await statusOf(() => quarantine([]))) === 400)
 }
 
+// Rewriting the manifest after every file is O(n²): a 5,000-file batch wrote
+// gigabytes. Entries go to an append-only journal, folded once at the end.
+{
+  const dir = join(root, 'journal-work')
+  await mkdir(dir, { recursive: true })
+  const paths = []
+  for (let i = 0; i < 4; i++) {
+    const p = join(dir, 'j-' + i + '.log')
+    await writeFile(p, 'p' + i)
+    paths.push(p)
+  }
+  const res = await quarantine(paths.map((p) => ({ path: p, key: keyOf(p), size: 2 })), { note: 'journal' })
+  const batchDir = join(trashRoot(), res.batch.id)
+  let journalThere = true
+  try { await readFile(join(batchDir, 'journal.jsonl')) } catch { journalThere = false }
+  const manifest = JSON.parse(await readFile(join(batchDir, 'manifest.json'), 'utf8'))
+  check('a finished batch has no journal left behind', !journalThere)
+  check('a finished batch still lists every entry in the manifest', manifest.entries.length === 4, 'entries=' + manifest.entries.length)
+
+  // A batch that died before folding: manifest says zero, the journal knows.
+  const half = 'mtest00-halfaa'
+  const halfDir = join(trashRoot(), half)
+  await mkdir(halfDir, { recursive: true })
+  await writeFile(join(halfDir, 'manifest.json'), JSON.stringify({ id: half, createdAt: 1, kind: 'quarantine', note: '', entries: [] }))
+  const original = join(root, 'half-original.txt')
+  await writeFile(join(halfDir, '0001-half-original.txt'), 'bytes')
+  const entry = { key: original, orig: original, rel: '0001-half-original.txt', size: 5, mtime: 1, tier: 'safe', reasons: [], at: 1 }
+  await writeFile(join(halfDir, 'journal.jsonl'), JSON.stringify(entry) + '\n')
+  const batches = await listBatches()
+  const seen = batches.find((b) => b.id === half)
+  check('a batch that never folded is still visible', !!seen && seen.count === 1, JSON.stringify(seen))
+  const back = await restore(half)
+  check('a batch that never folded still restores', back.restored === 1, JSON.stringify(back))
+  check('the restored bytes are the original bytes', (await readFile(original, 'utf8')) === 'bytes')
+}
+
 check('a bare errno becomes a sentence', moveReason({ code: 'EPERM' }) === 'permission denied while moving the file')
 check('an unknown errno still names itself', moveReason({ code: 'EWHATEVER' }) === 'EWHATEVER')
 check('a plain error keeps its message', moveReason(new Error('boom')) === 'Error: boom')

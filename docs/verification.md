@@ -390,3 +390,17 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 
 测试：`test/agent.mjs` 在临时目录造 `node_modules/dep.bin` 与 `.gradle/cache.bin`，断言两者不出现在结果里、
 且出现「2 个缓存或构建目录没有搜」；把 `'.gradle'` 从 `SKIP` 删掉立刻变红。
+
+## 62. 清理大目录是 O(n²) 的写放大
+
+`quarantine` 每搬一个文件就 `writeManifest` 一次（整份 JSON 落盘 + rename），注释说这是为了崩溃不丢映射。
+400 个文件实测 2.36 s；1,200 个 8.4 s；按此推算 5,000 个（`MAX_BATCH`）要写约 3 GB、耗时两分钟以上。
+
+修法：搬一个文件只 `appendFile` 一行到 `journal.jsonl`（O(1)），批次结束再写一次完整
+`manifest.json` 并删掉 journal；`listBatches` / `restore` 读清单为空时回落到 journal，
+所以「崩在折叠之前」的批次仍然可见、可恢复。
+
+实测（同一台机器、1,200 个 256 B 文件）：改前 8,417 ms，改后 3,882 ms；400 个 2,358 → 1,372 ms。
+
+测试：`test/trash.mjs` 断言完成后的批次没有 journal、清单条目齐全；手工造一个「清单为空 + journal 有一条」
+的批次，断言 `listBatches` 数得到它、`restore` 能还原字节。去掉 `entriesOf` 的 journal 回落，两条立刻变红。

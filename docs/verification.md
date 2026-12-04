@@ -404,3 +404,16 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 
 测试：`test/trash.mjs` 断言完成后的批次没有 journal、清单条目齐全；手工造一个「清单为空 + journal 有一条」
 的批次，断言 `listBatches` 数得到它、`restore` 能还原字节。去掉 `entriesOf` 的 journal 回落，两条立刻变红。
+
+## 63. 清单外文件被截断到 160 个，却当成全部
+
+`collectHints` 走到 `HINT_LIMIT = 160` 就 `break`，`roots` 也只取前 40 个；返回的数组与「刚好 160 个」
+完全同形。页面据此写「清单外文件共 160 个」，提示词也说「B 段是清单外文件」——用户和模型都以为磁盘上就这些。
+
+修法：`collectHints` 在命中上限（或 `roots > 40`）时给返回数组挂一个不可枚举的 `truncated: true`；
+`scan` 透出 `hintsTruncated`；`review` 在 B 段标题后追加「清单外文件很多，这里只列了前 N 个；磁盘上还有更多
+没有列出来」，并在响应里带 `hintsCapped`；页面写「清单外文件至少 N 个……只提交了前 M 个；磁盘上还有更多没有列出来」。
+
+测试：`test/scan.mjs` 造 165 个 40 天前的文件断言 `length === 160 && truncated === true`，另一个目录断言
+`truncated !== true`；`test/review.mjs` 断言 `hintsCapped` 与提示词里的「还有更多没有列出来」；回放检查断言页面
+出现「磁盘上还有更多没有列出来」。把 `truncated` 的赋值删掉，前两条立刻变红。

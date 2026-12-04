@@ -34,7 +34,8 @@ function fakeCtx(answer, calls) {
       calls.last = true
       return {
         config: { provider: 'test', model: 'test-model' },
-        stream: async function* () {
+        stream: async function* (opts) {
+          calls.lastOpts = opts
           yield { type: 'text-delta', text: answer }
           yield { type: 'finish', reason: { kind: 'stop' } }
         },
@@ -51,6 +52,20 @@ function fakeCtx(answer, calls) {
 }
 
 const hint = (i) => ({ key: 'D:\\tmp\\old-' + i + '.bin', path: 'D:\\tmp\\old-' + i + '.bin', size: 1024 * (i + 1), ageDays: 40 + i })
+
+// The hint walk stops at 160 files on disk. When it does, the model must be
+// told there is more, not handed a list that looks complete.
+{
+  const calls = { n: 0 }
+  const hints = [hint(1), hint(2), hint(3)]
+  const out = await review(fakeCtx('S x1 | junk', calls), { items: [], hints, hintsTruncated: true })
+  ok(out.hintsCapped === true, 'a truncated hint walk is reported', out.hintsCapped)
+  const prompt = JSON.stringify(calls.lastOpts || {})
+  ok(/还有更多没有列出来/.test(prompt), 'the model is told the hint list is incomplete', prompt.slice(0, 120))
+
+  const complete = await review(fakeCtx('S x1 | junk', { n: 0 }), { items: [], hints })
+  ok(complete.hintsCapped === false, 'a complete hint walk is not flagged')
+}
 
 // 1. Nothing to review at all: the model must not be called.
 {

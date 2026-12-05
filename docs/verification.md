@@ -450,3 +450,14 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 修法：`onPurge` 传 `countCapped`；弹窗描述改 `(capped ? '至少 ' : '') + fmtNum(count) + ' 个文件 · ' + fmtBytes(bytes)`，
 和列表同一口径。SSR 用例 `purgeDamaged`（回收站列表留空，只渲染弹窗）断言「至少 2,000 个文件」「清单读不出来」，
 去掉前缀立刻 `missing text: /至少 2,000 个文件/`。
+
+## 67. 损坏批次的体积只算第一层，出现「200 个文件 · 0 B」
+
+`listBatches` 的损坏分支里，`count` 走递归的 `countFiles`，`bytes` 却是 `readdir(dir).filter(isFile)` 后逐个 `stat` 相加。
+批次里只要有子目录，体积就只剩第一层的普通文件——典型情况是 0 B，而列表与删除弹窗都把它当成真实体积展示。
+
+修法：`countFiles` 在计数同一遍遍历里累加 `st.size`，返回 `{ count, bytes, capped }`；损坏分支直接用这三个值，
+并透出 `bytesCapped`。客户端 `batchSize(b)` 统一渲染：计数或体积到上限时都写「至少」。
+
+防线：`test/trash.mjs` 造一个「顶层 500 B + 子目录 1000 B + 撕裂清单」的批次，断言 `bytes === 1500`；
+把 `bytes += st.size` 改回 0 立刻变红。SSR 用例 `purgeDamaged` 同时断言弹窗里「至少 2,000 个文件」「至少 500 KB」。

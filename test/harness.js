@@ -152,8 +152,8 @@ const cases = [
   ['purgeDamaged', {
     status: 'ready', report, tab: 'trash',
     trash: { root: 'C:\\x', batches: [] },
-    dialog: { kind: 'purge', batchId: 'mreplay4-dddddd', count: 2000, countCapped: true, bytes: 512000, damaged: true },
-  }, { expect: [/至少 2,000 个文件/, /清单读不出来/] }],
+    dialog: { kind: 'purge', batchId: 'mreplay4-dddddd', count: 2000, countCapped: true, bytes: 512000, bytesCapped: true, damaged: true },
+  }, { expect: [/至少 2,000 个文件/, /至少 500 KB/, /清单读不出来/] }],
 ]
 
 let failed = 0

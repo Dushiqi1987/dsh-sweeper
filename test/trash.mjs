@@ -158,6 +158,21 @@ check('purging the same batch twice answers missing the second time',
   check('counting below the cap is exact', whole.count === 6 && whole.capped === false, JSON.stringify(whole))
 }
 
+// Bytes in a damaged batch were added up from the top level only, so a batch
+// whose payload lived in a subdirectory showed "2 files · 0 B" right before the
+// permanent-delete dialog. Count and size now come from the same walk.
+{
+  await mkdir(trashRoot(), { recursive: true })
+  const dir = join(trashRoot(), 'mtestdmg-aaaaaa')
+  await mkdir(join(dir, 'sub'), { recursive: true })
+  await writeFile(join(dir, 'manifest.json'), '{"entries": [', 'utf8')
+  await writeFile(join(dir, 'top.bin'), Buffer.alloc(500))
+  await writeFile(join(dir, 'sub', 'nested.bin'), Buffer.alloc(1000))
+  const row = (await listBatches()).find((b) => b.id === 'mtestdmg-aaaaaa')
+  check('a damaged batch sums bytes across subdirectories', !!row && row.bytes === 1500, row && String(row.bytes))
+  check('and the size is only a floor when counting stopped early', !!row && row.bytesCapped === row.countCapped, JSON.stringify(row && { c: row.countCapped, b: row.bytesCapped }))
+}
+
 check('a bare errno becomes a sentence', moveReason({ code: 'EPERM' }) === 'permission denied while moving the file')
 check('an unknown errno still names itself', moveReason({ code: 'EWHATEVER' }) === 'EWHATEVER')
 check('a plain error keeps its message', moveReason(new Error('boom')) === 'Error: boom')

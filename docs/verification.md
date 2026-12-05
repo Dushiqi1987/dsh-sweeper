@@ -488,3 +488,13 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 防线：回放服务记住文档请求上的 `?reviewStale=1` 并让第一次 `/review` 回 409，同时把 `/review` 计入 `/__log`；
 `check.mjs` 比较前后计数，要求「复核只尝试一次」且「报告至少多扫两次」。把这段分支改成 `if (false)` 立刻红。
 
+## 70. 「没有文件被移动」后面跟着一句英文
+
+清理时如果条目已经在别处被处理掉，服务端回的 refusal 是 `not in the current report` /
+`not in the current deep results` / `not in the current model proposals`。这些字符串写成三元表达式
+（`reason: deepPick ? '…' : '…'`），而 `test/messages.mjs` 只匹配 `reason: '…'` 的字面量形式，
+于是它们从未被要求翻译——toast 变成「没有文件被移动，1 项已经不在原位（not in the current report）」。
+
+修法：给 `REASONS` 补四条中文映射；`test/messages.mjs` 的 reason 扫描改为「取该行第一个 `reason:` 之后的所有字面量」，
+既覆盖三元表达式，又不会把同一行左边的路径占位符 `(missing id)` 当成消息。删掉任一条映射即红。
+

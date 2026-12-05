@@ -40,6 +40,18 @@ for (const f of ['index', 'trash', 'scan', 'deep', 'review']) {
   for (const m of src.matchAll(/new Error\('([^']+)'/g)) messages.add(m[1])
   for (const m of src.matchAll(/badRequest\('([^']+)'/g)) messages.add(m[1])
   for (const m of src.matchAll(/reason:\s*'([^']+)'/g)) messages.add(m[1])
+  // A reason written as a ternary (`reason: deepPick ? '…' : '…'`) does not match
+  // the pattern above, and those are exactly the ones a user reads in the toast.
+  // Take every string on a `reason:` line except the batch notes, which have
+  // their own labels on the trash screen.
+  const NOTES = new Set(['scan', 'model review', 'deep review', 'model proposal', 'manual selection', 'quarantine'])
+  for (const line of src.split('\n')) {
+    if (!/\breason\s*:/.test(line)) continue
+    // Only what comes after the first `reason:` — the path next to it is data,
+    // not a message ("(missing id)" lives on the same line as a real reason).
+    const tail = line.slice(line.indexOf('reason:') + 'reason:'.length)
+    for (const m of tail.matchAll(/'([^']{4,})'/g)) if (!NOTES.has(m[1])) messages.add(m[1])
+  }
 }
 
 const unmapped = [...messages].filter((m) => !reasons.some(([re]) => re.test(m))).sort()

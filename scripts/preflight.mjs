@@ -19,7 +19,7 @@ const root = dirname(here)
 
 // Files that call into fs / compare keys. Add a file here when it starts doing so.
 const FILES = [
-  'test/agent.mjs','test/deep.mjs', 'test/trash.mjs', 'test/paths.mjs', 'test/scan.mjs', 'test/review.mjs', 'test/bookkeeping.mjs', 'test/route-fields.mjs']
+  'test/agent.mjs','test/deep.mjs', 'test/trash.mjs', 'test/paths.mjs', 'test/scan.mjs', 'test/same.mjs', 'test/review.mjs', 'test/bookkeeping.mjs', 'test/route-fields.mjs']
 
 const FS_CALL = /\b(?:writeFile|readFile|appendFile|mkdir|mkdtemp|rm|rmSync|unlink|symlink|statSync|lstatSync|existsSync|quarantine|restore|purge|scan|planDeep|vetDeepResult|candidatesOf)\b/
 
@@ -55,7 +55,7 @@ const RULES = [
 const LIB_FILES = [
   'lib/agent.js',
   'lib/fs-tools.js',
-  'lib/deep-agent.js','lib/scan.js', 'lib/deep.js', 'lib/trash.js', 'lib/index.js', 'lib/review.js']
+  'lib/deep-agent.js','lib/scan.js', 'lib/same.js', 'lib/deep.js', 'lib/trash.js', 'lib/index.js', 'lib/review.js']
 const SEPARATOR = RULES.filter((r) => r.id === 'no-assumed-separator')
 
 const problems = []

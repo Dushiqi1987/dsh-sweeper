@@ -13,9 +13,12 @@ import path from 'node:path'
 const here = path.dirname(fileURLToPath(import.meta.url))
 // The page's ?stale= is remembered: the delete POST carries no query of its own.
 let STALE = process.env.STALE || ''
+let START_STALE = process.env.START_STALE === '1'
 const LOST = process.env.LOST || ''
 const root = path.resolve(here, '..')             // test/
 const repo = path.resolve(here, '..', '..')       // package root
+
+const SEEN = { report: 0, start: 0 }
 
 const STATIC = {
   '/': path.join(here, 'page.html'),
@@ -125,6 +128,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && STATIC[p]) {
+    // The page's own /report call has no query string, so the flag has to be
+    // read from the document request that carries the test parameters.
+    if (url.searchParams.get('startStale') === '1') START_STALE = true
     try {
       const body = await readFile(STATIC[p])
       const type = p.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8'
@@ -154,8 +160,12 @@ const server = http.createServer(async (req, res) => {
       hasReport: true, ageMs: 9000, lastError: null,
     })
   }
+  if (p === '/__log') return json(res, 200, SEEN)
+
   if (p === '/plugins/dsh-sweeper/report') {
+    SEEN.report += 1
     if (url.searchParams.get('stale')) STALE = url.searchParams.get('stale')
+    if (url.searchParams.get('startStale') === '1') START_STALE = true
     if (boom('report', 500, 'scan failed while reading the session logs')) return
     return json(res, 200, EMPTY ? emptyReport() : REPORT)
   }
@@ -181,6 +191,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/plugins/dsh-sweeper/deep/start' && req.method === 'POST') {
     if (boom('start', 502, 'model call failed: provider returned 502')) return
+    // A page whose report was refreshed elsewhere holds a stale token. The
+    // first start answers 409 once; the second one (after the page rescans)
+    // goes through, which is what the client is supposed to arrange.
+    SEEN.start += 1
+    if (START_STALE) { START_STALE = false; return json(res, 409, { error: 'this list is out of date because the report was refreshed elsewhere; scanning again', stale: true }) }
     start = Date.now(); polls = 0
     const n = REAL ? realSessions.length : SESSIONS.length
     const est = (REAL ? realSessions : SESSIONS).reduce((a, s) => a + (s.estTokens || 0), 0)

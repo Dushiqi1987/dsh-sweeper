@@ -461,3 +461,17 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 
 防线：`test/trash.mjs` 造一个「顶层 500 B + 子目录 1000 B + 撕裂清单」的批次，断言 `bytes === 1500`；
 把 `bytes += st.size` 改回 0 立刻变红。SSR 用例 `purgeDamaged` 同时断言弹窗里「至少 2,000 个文件」「至少 500 KB」。
+
+## 68. 深度分析：报告过期后，「重试分析」永远按不动
+
+`/deep/start` 用 `report.token` 绑定「这份列表」。另一个标签页重扫、或者页面自己刷新过报告之后，
+这个 token 就作废，服务端回 409 `{stale:true}`。`startDeep` 的 catch 只是 `setDeepErr(humanError(err))`：
+错误卡上的「重试分析」按钮把**同一个旧 token** 再发一次，于是永远 409——用户看到的是「列表过期，扫描再来一次」，
+但页面上没有任何操作能让它再扫一次，只能整页刷新。
+
+修法：`startDeep` 捕获 `409 + stale` 时改为 `setToast('这份列表在别处刷新过了，正在重新扫描…')` + `load(true)` + `loadDeepPlan(true)`，
+重扫会换新 token，用户再点一次「开始分析」就能过。
+
+防线：回放服务对 `/report` 与 `/deep/start` 计数（`/__log`），`?startStale=1` 让第一次 `/deep/start` 返回 409；
+`check.mjs` 先读计数、跑一遍 `mode=deepStale`、再读计数，断言「只尝试了一次 start」且「report 至少多了两次」。
+把这段分支改成 `if (false)` 立刻变红。

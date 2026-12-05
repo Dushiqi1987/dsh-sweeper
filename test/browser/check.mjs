@@ -148,6 +148,23 @@ try {
   ok(/无法恢复/.test(purgeText), 'the purge dialog warns that it cannot be undone')
   ok(!/\*\*/.test(purgeText), 'the purge dialog shows no raw markdown')
 
+  // Starting a deep pass with a token from an older report used to leave a
+  // dead error card whose "retry" button could never work. The page should
+  // rescan instead, which shows up as an extra /report call and exactly one
+  // /deep/start for this page.
+  const log = () => new Promise((resolve) => {
+    http.get(`http://127.0.0.1:${PORT}/__log`, (r) => {
+      let b = ''
+      r.on('data', (d) => { b += d })
+      r.on('end', () => { try { resolve(JSON.parse(b)) } catch { resolve({}) } })
+    }).on('error', () => resolve({}))
+  })
+  const before = await log()
+  await dumpDom(`http://127.0.0.1:${PORT}/?mode=deepStale&startStale=1&stop=3600`)
+  const after = await log()
+  ok(after.start - before.start === 1, 'the stale start is attempted exactly once')
+  ok(after.report - before.report >= 2, 'a stale start token triggers a rescan instead of a dead retry')
+
   // A restarted host forgets the job. The panel must say so instead of sitting
   // on "分析中…" with a frozen bar forever.
   const lostServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {

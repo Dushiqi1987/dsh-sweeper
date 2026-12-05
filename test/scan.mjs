@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const { _internal } = await import('../lib/scan.js')
-const { collectHints } = _internal
+const { collectHints, useLedger } = _internal
 
 const fails = []
 const check = (name, ok, detail) => {
@@ -134,3 +134,19 @@ process.exitCode = fails.length ? 1 : 0
   const few = collectHints([small], new Map(), Date.now() - 7 * 86_400_000, Date.now())
   check('a complete hint walk does not claim truncation', few.length === 1 && few.truncated !== true)
 }
+
+// The scan keeps a server-side ledger of every use it saw, so a later deep pass
+// can tell whether another conversation still relies on a file this one dropped.
+{
+  const now = 1_800_000_000_000
+  const artifacts = new Map([
+    ['d:\\a\\used.mjs', { uses: 3, lastUse: now - 2 * 86_400_000, firstTime: now - 9 * 86_400_000 }],
+    ['d:\\a\\fresh.mjs', { firstTime: now - 86_400_000 }],
+  ])
+  const ledger = useLedger(artifacts, now)
+  const hit = ledger['d:\\a\\used.mjs']
+  check('the ledger remembers a used file', !!hit && hit.uses === 3, JSON.stringify(hit))
+  check('the ledger carries the age of the last use', !!hit && hit.ageDays === 2, JSON.stringify(hit))
+  check('an unused file stays out of the ledger', !ledger['d:\\a\\fresh.mjs'], JSON.stringify(Object.keys(ledger)))
+}
+process.exitCode = fails.length ? 1 : process.exitCode

@@ -14,11 +14,12 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 // The page's ?stale= is remembered: the delete POST carries no query of its own.
 let STALE = process.env.STALE || ''
 let START_STALE = process.env.START_STALE === '1'
+let REVIEW_STALE = process.env.REVIEW_STALE === '1'
 const LOST = process.env.LOST || ''
 const root = path.resolve(here, '..')             // test/
 const repo = path.resolve(here, '..', '..')       // package root
 
-const SEEN = { report: 0, start: 0 }
+const SEEN = { report: 0, start: 0, review: 0 }
 
 const STATIC = {
   '/': path.join(here, 'page.html'),
@@ -131,6 +132,7 @@ const server = http.createServer(async (req, res) => {
     // The page's own /report call has no query string, so the flag has to be
     // read from the document request that carries the test parameters.
     if (url.searchParams.get('startStale') === '1') START_STALE = true
+    if (url.searchParams.get('reviewStale') === '1') REVIEW_STALE = true
     try {
       const body = await readFile(STATIC[p])
       const type = p.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8'
@@ -228,6 +230,8 @@ const server = http.createServer(async (req, res) => {
     })
   }
   if (p === '/plugins/dsh-sweeper/review' && req.method === 'POST') {
+    SEEN.review += 1
+    if (REVIEW_STALE) { REVIEW_STALE = false; return json(res, 409, { error: 'the report changed while the model was reading it; nothing was moved', stale: true }) }
     console.log('review hit', new Date().toISOString(), JSON.stringify(req.headers).slice(0,120))
     if (process.env.REAL && REAL_REVIEW) return json(res, 200, REAL_REVIEW)
     return json(res, 200, {

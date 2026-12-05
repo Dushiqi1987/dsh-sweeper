@@ -165,6 +165,15 @@ try {
   ok(after.start - before.start === 1, 'the stale start is attempted exactly once')
   ok(after.report - before.report >= 2, 'a stale start token triggers a rescan instead of a dead retry')
 
+  // The same dead end used to exist on the review path: the model finished
+  // reading a list that had been replaced, the server answered 409 stale, and
+  // the error card's retry resent the same dead token forever.
+  const rb = await log()
+  await dumpDom(`http://127.0.0.1:${PORT}/?mode=review&reviewStale=1&stop=4200`)
+  const ra = await log()
+  ok(ra.review - rb.review === 1, 'the stale review is attempted exactly once')
+  ok(ra.report - rb.report >= 2, 'a stale review rescan the report instead of leaving a dead card')
+
   // A restarted host forgets the job. The panel must say so instead of sitting
   // on "分析中…" with a frozen bar forever.
   const lostServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {

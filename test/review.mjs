@@ -154,6 +154,7 @@ const budgetCtx = (answerSecond) => {
   const out = await review(run.ctx, { items: [item], hints: [] })
   ok(run.attempts() === 2, 'a budget-starved answer is retried once', run.attempts())
   ok(out.verdict.keep.length === 1, 'the retried answer is used', out.verdict)
+  ok(out.attempts === 2, 'the result says it took two calls', out.attempts)
 }
 
 {

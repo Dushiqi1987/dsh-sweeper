@@ -79,6 +79,7 @@ try {
 
   ok(/已移入回收站/.test(dom), 'the verdict cards survive the refresh that follows a review')
   ok(/待你决定|待你确认/.test(dom), 'the asking card is still there after the refresh')
+  ok(/重试了 1 次（多花一次调用）/.test(dom), 'a retried review admits the extra call')
   const text = dom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
   ok(!/undefined|NaN|\(\s*\)/.test(text), 'no blank, undefined or NaN cells')
   // The model only ever reads the first 100 candidates. Saying "reviewed 7"

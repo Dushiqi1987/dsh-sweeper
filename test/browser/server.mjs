@@ -88,7 +88,7 @@ function status() {
   return {
     id: 'job-harness', state, startedAt: start || Date.now(), ms: el, week: 7,
     concurrency: 4, model: 'opencode-go/deepseek-v4.1-flash',
-    totals: { sessions: sessions.length, done: finished, failed: 0, candidates: 10, estTokens: 2814, ms: el },
+    totals: { sessions: sessions.length, done: finished, failed: 0, candidates: 10, estTokens: 2814, tokens: { input: 9000, output: 1200 }, ms: el },
     sessions,
     sweep: finished ? SWEEP : [],
     optional: [],

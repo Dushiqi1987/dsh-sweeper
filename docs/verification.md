@@ -538,3 +538,11 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 **修法**：扫描时把「每个被真正用过的产物 + 次数 + 最近一次使用距今几天」收进 `useLedger()`，作为 `report.uses` 留在服务端；`deepVet` 把它传给 `vetDeepResult`，命中且 `uses > 0` 的条目强制降到「需要你判断」，理由写「另一个会话在 N 天前还用过它（共 M 次）」。`publish()` 把这个账本从页面响应里剥掉（`const { uses, ...view } = report`），不给每次轮询增加几百条内部数据。
 
 **验证**：`test/scan.mjs` 断言账本记录次数与天数、未用文件不入账；`test/deep.mjs` 用 `globalUses` 断言 safe 被降级并带那句理由，把 `if (safe && elsewhere...)` 改成 `if (false)` 立刻两条红；`test/route-fields.mjs` 保证客户端读的字段都在响应里。
+
+## 75. 日志读不出来时，规则扫描会降级，深度清理不会
+
+bug 59 给规则扫描加了 `guardUnreadable`：只要本轮有会话日志打不开，所有「无脑删」降到「需要你判断」。但深度清理的 `vetDeepResult` 完全没接这个信号——一段读不出来的日志可能用过任何文件，深度清理却照样把它们放进「一键清理」。
+
+**修法**：`deepVet` 把 `report.unreadable.length` 传给 `vetDeepResult`；命中时 safe 降级并写「有 N 段会话日志读不出来，无法确认它们有没有用过这个文件」。
+
+**验证**：`test/deep.mjs` 断言 `unreadable: 2` 时 safe→unsure 且带这句理由；把 `if (safe && blind > 0)` 改成 `if (false)` 立刻两条红，恢复即绿。

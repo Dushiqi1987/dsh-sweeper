@@ -313,6 +313,17 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
     shared.sweep.every((x) => x.key !== keyOf(good) || x.tier === 'unsure'), JSON.stringify(shared.sweep.map((x) => [x.path, x.tier])))
   check('the demotion names the other conversation',
     shared.sweep.some((x) => x.key === keyOf(good) && (x.reasons || []).some((r) => /另一个会话/.test(r))), JSON.stringify(shared.sweep.map((x) => x.reasons)))
+  const blind = await _internal.vetDeepResult(session, parsed, {
+    rejectionReason: async () => null,
+    gitTracked: async () => false,
+    lstat: (await import('node:fs')).lstatSync,
+    scratchRe: /(?:\\.scratch)/i,
+    unreadable: 2,
+  })
+  check('a file judged while a log is unreadable is not one-click',
+    blind.sweep.every((x) => x.key !== keyOf(good) || x.tier === 'unsure'), JSON.stringify(blind.sweep.map((x) => [x.path, x.tier])))
+  check('the demotion names the unreadable logs',
+    blind.sweep.some((x) => x.key === keyOf(good) && (x.reasons || []).some((r) => /2 段会话日志读不出来/.test(r))), JSON.stringify(blind.sweep.map((x) => x.reasons)))
   check('a symlink is rejected when the platform allows one', !out.sweep.some((x) => x.key === keyOf(link)), JSON.stringify(out.sweep.map((x) => x.path)))
   await rm(dir, { recursive: true, force: true })
 }

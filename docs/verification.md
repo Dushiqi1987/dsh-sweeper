@@ -498,3 +498,27 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 修法：给 `REASONS` 补四条中文映射；`test/messages.mjs` 的 reason 扫描改为「取该行第一个 `reason:` 之后的所有字面量」，
 既覆盖三元表达式，又不会把同一行左边的路径占位符 `(missing id)` 当成消息。删掉任一条映射即红。
 
+## 71. 模型把输出预算花在思考上，复核只报「空回答」
+
+真机自测里 `/review` 回 502：`finish.reason.kind = max-tokens`、1275 个 reasoning-delta、`text-delta` 为 0。
+`parseVerdict` 于是抛 `model returned an empty answer`——用户看到「模型复核失败」，但真正发生的是模型没来得及输出，
+而不是插件坏了；而且没有任何重试。
+
+修法：`review()` 在「输出为空且 finish 是 max-tokens」时重试一次，`maxTokens` 从 4000 提到 8000；
+两次都空则回 `the model used its whole output budget on reasoning and never answered; lower the reasoning effort or try again`，
+页面显示「模型把输出预算全花在思考上了，没来得及给结论；把推理等级调低一点，或再试一次」。
+
+防线：`test/review.mjs` 用假 LLM 覆盖两条（第一次只思考不给文本 → 第二次成功；两次都空 → 错误里带 output budget），
+把重试数组改成 `[MAX_TOKENS]` 即红。
+
+## 72. 同一个磁盘扫两遍，也会让另一个标签页的列表作废
+
+`publish()` 只要拿到新的 report 对象就换 token。另一个标签页点「重新扫描」、即使磁盘上一个字都没变，
+也会让这边的每次点击都撞 `409 {stale:true}` 然后被迫重扫。
+
+修法：`lib/same.js` 的 `sameReport(a, b)` 比较两份报告的形状（key/size/tier/kind/failed 多重集，
+再加 unreadable 数量与 truncated 标志）；`publish()` 在相同时保留 token、模型提议与深度结果，只更新 `publishedAt`。
+
+防线：`test/same.mjs` 八条断言（顺序无关、长大了的、降级的、新增、消失、多一段坏日志、截断、缺报告）；
+真机自测新增 `token-stable` 步骤，两次强制刷新后 `same: true`。
+

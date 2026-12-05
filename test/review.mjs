@@ -113,6 +113,57 @@ const hint = (i) => ({ key: 'D:\\tmp\\old-' + i + '.bin', path: 'D:\\tmp\\old-' 
   })
 }
 
+// A reasoning-heavy model can spend the whole output budget thinking and answer
+// with nothing. That used to surface as "model returned an empty answer", which
+// looks like a broken plugin; the pass should retry once with a bigger ceiling
+// and, if that also comes back empty, say what actually happened.
+const budgetCtx = (answerSecond) => {
+  let attempts = 0
+  const ctx = {
+    get(name) {
+      if (name === 'llm') {
+        return {
+          prepareCall: async () => {
+            attempts += 1
+            const first = attempts === 1
+            return {
+              config: { provider: 'test', model: 'test-model' },
+              stream: async function* () {
+                if (first || !answerSecond) {
+                  yield { type: 'reasoning-delta', text: 'thinking…' }
+                  yield { type: 'finish', reason: { kind: 'max-tokens' } }
+                  return
+                }
+                yield { type: 'text-delta', text: 'K i1' }
+                yield { type: 'finish', reason: { kind: 'stop' } }
+              },
+            }
+          },
+        }
+      }
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-model' }) }
+      return null
+    },
+  }
+  return { ctx, attempts: () => attempts }
+}
+
+{
+  const run = budgetCtx(true)
+  const item = { key: 'D:\\tmp\\a.bin', path: 'D:\\tmp\\a.bin', size: 10, tier: 'unsure', ageDays: 40, uses: 0, failed: false }
+  const out = await review(run.ctx, { items: [item], hints: [] })
+  ok(run.attempts() === 2, 'a budget-starved answer is retried once', run.attempts())
+  ok(out.verdict.keep.length === 1, 'the retried answer is used', out.verdict)
+}
+
+{
+  const run = budgetCtx(false)
+  const item = { key: 'D:\\tmp\\b.bin', path: 'D:\\tmp\\b.bin', size: 10, tier: 'unsure', ageDays: 40, uses: 0, failed: false }
+  let err = null
+  try { await review(run.ctx, { items: [item], hints: [] }) } catch (e) { err = e }
+  ok(!!err && /output budget/i.test(err.message), 'a hopeless budget failure says why', err && err.message)
+}
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

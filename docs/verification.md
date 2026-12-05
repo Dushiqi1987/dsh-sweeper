@@ -530,3 +530,11 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 **修法**：`review()` 返回 `attempts`；`/review` 的 200 响应透出；客户端在「模型」那张卡的副文案后追加 `· 重试了 1 次（多花一次调用）`。
 
 **验证**：`test/review.mjs` 断言重试场景 `out.attempts === 2`；`test/route-fields.mjs` 从 `lib/client.js` 抽出 `review.attempts` 并核对响应确实带该字段（删掉路由里那一行立刻 `FAIL - the review response never sends: attempts`）；回放 `?mode=review` 的夹具 `attempts: 2`，断言页面出现「重试了 1 次（多花一次调用）」。
+
+## 74. 深度清理判「无脑删」时，只看这个会话有没有用过
+
+`vetDeepResult` 决定 `tier` 的依据只有三样：模型把它放进 sweep、路径像临时产物、不超过 5MB。它没有查**别的会话**是否还在用这个文件——A 对话上周生成的 `probe.mjs`，B 对话每天都拿来跑，只要 A 自己没再用，就会进「一键清理」。
+
+**修法**：扫描时把「每个被真正用过的产物 + 次数 + 最近一次使用距今几天」收进 `useLedger()`，作为 `report.uses` 留在服务端；`deepVet` 把它传给 `vetDeepResult`，命中且 `uses > 0` 的条目强制降到「需要你判断」，理由写「另一个会话在 N 天前还用过它（共 M 次）」。`publish()` 把这个账本从页面响应里剥掉（`const { uses, ...view } = report`），不给每次轮询增加几百条内部数据。
+
+**验证**：`test/scan.mjs` 断言账本记录次数与天数、未用文件不入账；`test/deep.mjs` 用 `globalUses` 断言 safe 被降级并带那句理由，把 `if (safe && elsewhere...)` 改成 `if (false)` 立刻两条红；`test/route-fields.mjs` 保证客户端读的字段都在响应里。

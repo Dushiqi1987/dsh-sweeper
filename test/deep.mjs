@@ -302,6 +302,17 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
   check('the same id is only counted once', out.sweep.length === 1 && out.optional.length === 1 && out.rejected.length === 3,
     JSON.stringify({ sweep: out.sweep.length, optional: out.optional.length, rejected: out.rejected.length }))
   check('a non-temporary path is downgraded to 可选', out.optional.length >= 1 && out.optional[0].tier === 'unsure', JSON.stringify(out.optional.map((x) => [x.path, x.tier])))
+  const shared = await _internal.vetDeepResult(session, parsed, {
+    rejectionReason: async () => null,
+    gitTracked: async () => false,
+    lstat: (await import('node:fs')).lstatSync,
+    scratchRe: /(?:\.scratch)/i,
+    globalUses: { [keyOf(good)]: { uses: 3, ageDays: 2, lastUseAt: 0 } },
+  })
+  check('a file another conversation used is not one-click',
+    shared.sweep.every((x) => x.key !== keyOf(good) || x.tier === 'unsure'), JSON.stringify(shared.sweep.map((x) => [x.path, x.tier])))
+  check('the demotion names the other conversation',
+    shared.sweep.some((x) => x.key === keyOf(good) && (x.reasons || []).some((r) => /另一个会话/.test(r))), JSON.stringify(shared.sweep.map((x) => x.reasons)))
   check('a symlink is rejected when the platform allows one', !out.sweep.some((x) => x.key === keyOf(link)), JSON.stringify(out.sweep.map((x) => x.path)))
   await rm(dir, { recursive: true, force: true })
 }

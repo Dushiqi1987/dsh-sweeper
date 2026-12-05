@@ -317,7 +317,7 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
     rejectionReason: async () => null,
     gitTracked: async () => false,
     lstat: (await import('node:fs')).lstatSync,
-    scratchRe: /(?:\\.scratch)/i,
+    scratchRe: /(?:\.scratch)/i,
     unreadable: 2,
   })
   check('a file judged while a log is unreadable is not one-click',

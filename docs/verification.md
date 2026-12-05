@@ -475,3 +475,16 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 防线：回放服务对 `/report` 与 `/deep/start` 计数（`/__log`），`?startStale=1` 让第一次 `/deep/start` 返回 409；
 `check.mjs` 先读计数、跑一遍 `mode=deepStale`、再读计数，断言「只尝试了一次 start」且「report 至少多了两次」。
 把这段分支改成 `if (false)` 立刻变红。
+
+## 69. 模型复核读到一半，列表在别处被刷新——「让模型复核」永远失败
+
+`/review` 也和 `/deep/start` 一样用 `report.token` 绑定列表。另一个标签页重扫、或页面自己刷新过之后，
+服务端回 `409 {stale:true}`「报告在模型读的时候变了，什么都没动」。`runReview` 的 catch 只写了错误卡，
+卡片上的「让模型复核」按钮于是把同一个旧 token 再发一次，永远 409——用户花掉的模型调用也白花了。
+
+修法：与第 67 条同一处理——捕获 `409 + stale` 时提示「模型读完时这份列表已在别处刷新过（结果已作废，没有动文件），正在重新扫描…」
+并 `load(true)`，让页面先拿到新 token。
+
+防线：回放服务记住文档请求上的 `?reviewStale=1` 并让第一次 `/review` 回 409，同时把 `/review` 计入 `/__log`；
+`check.mjs` 比较前后计数，要求「复核只尝试一次」且「报告至少多扫两次」。把这段分支改成 `if (false)` 立刻红。
+

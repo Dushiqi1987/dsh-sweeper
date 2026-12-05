@@ -112,6 +112,7 @@ try {
   // analysis instead of just looking at the plan.
   const doneDom = await dumpDom(`http://127.0.0.1:${PORT}/?mode=deep&stop=7000`)
   const doneText = doneDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+  ok(/实际约 10,200 tokens（输入 9,000 \/ 输出 1,200）/.test(doneText), 'a finished pass shows the tokens the host actually billed, not the estimate')
   ok(/到工具上限，结论可能不全/.test(doneText), 'a conversation cut off by the tool budget says so')
 
   // Empty walkthrough: with nothing to clean the page must say one thing, not

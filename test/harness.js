@@ -116,7 +116,7 @@ const deepPlan = {
 const deepJob = {
   id: 'dp-1', state: 'running', startedAt: now - 22000, week: 7, concurrency: 4,
   model: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' },
-  totals: { sessions: 3, done: 1, failed: 0, candidates: 15, estTokens: 24180, ms: 22000 },
+  totals: { sessions: 3, done: 1, failed: 0, candidates: 15, estTokens: 24180, tokens: { input: 9000, output: 1200 }, ms: 22000 },
   sessions: [
     { id: 'sess-1', title: '重构抓取脚本', cwd: 'D:\\OpenFuture', ageDays: 12, toolCalls: 288, candidates: 4, estTokens: 9310, status: 'done', ms: 6800, found: 3 },
     { id: 'sess-2', title: '论文插图批处理', cwd: 'C:\\Users\\x\\Desktop\\iccv', ageDays: 19, toolCalls: 94, candidates: 2, estTokens: 6120, status: 'running' },

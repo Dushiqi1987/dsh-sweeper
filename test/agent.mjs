@@ -204,6 +204,8 @@ const fakeCtx = (turns) => ({
       config: {},
       stream: async function* () {
         const turn = turns.shift()
+        // The host reports usage per model call; the loop must add them up.
+        yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 } }
         if (!turn) { yield { type: 'block-end', block: { type: 'text', text: 'S i1 | done' } }; return }
         yield { type: 'block-end', block: { type: 'tool-call', id: 'c' + Math.random(), name: 'list_dir', arguments: JSON.stringify({ path: tmp }) } }
       },
@@ -227,6 +229,11 @@ const loopOpts = (turns, extra) => ({
 {
   const r = await runAgentLoop(fakeCtx([]), loopOpts([], { maxTurns: 4, maxCalls: 4 }))
   check('a plain answer is finished and not cut', r.finished === true && r.exhausted === null && /S i1/.test(r.text), r)
+  check('usage from the single call is reported', r.usage && r.usage.inputTokens === 100 && r.usage.outputTokens === 20, r.usage)
+}
+{
+  const r = await runAgentLoop(fakeCtx([1, 1, 1]), loopOpts([1, 1, 1], { maxTurns: 2, maxCalls: 9 }))
+  check('usage is summed across turns, not overwritten', r.usage.inputTokens === 200 && r.usage.outputTokens === 40, r.usage)
 }
 
 try { fs.rmSync(tmp, { recursive: true, force: true }) } catch { /* temp only */ }

@@ -546,3 +546,12 @@ bug 59 给规则扫描加了 `guardUnreadable`：只要本轮有会话日志打�
 **修法**：`deepVet` 把 `report.unreadable.length` 传给 `vetDeepResult`；命中时 safe 降级并写「有 N 段会话日志读不出来，无法确认它们有没有用过这个文件」。
 
 **验证**：`test/deep.mjs` 断言 `unreadable: 2` 时 safe→unsure 且带这句理由；把 `if (safe && blind > 0)` 改成 `if (false)` 立刻两条红，恢复即绿。
+
+## 76. 开跑前写的 token 预估，跑完还是那个数
+
+深度清理面板在开始前写「预计约 1,082 tokens」。这个数字由摘要字符估算而来，只覆盖**一次**模型调用；v1.4 之后每段对话会走工具循环，一段可能调用四到六次，真实花费是预估的好几倍。跑完页面却仍显示「本次约 1,082 tokens」，看起来像账单。
+
+**修法**：`lib/agent.js` 把每次模型调用返回的 `usage` 累加进 `summary.usage`；`auditWithTools` 透传；`lib/deep.js` 的单提示词回落也收集 `usage`；`runDeep` 写进行、`deepView.totals.tokens` 求和；页面在有真实用量时改显示「实际约 10,200 tokens（输入 9,000 / 输出 1,200）」，开跑前那句话改成「预计至少约 …（只按摘要字符估算；模型用工具多看几轮会更多，跑完显示实际用量）」。
+
+**验证**：`test/agent.mjs` 的假 LLM 每次调用都发一个 `usage` 块，断言单次与多次累加（把 `addUsage` 去掉两条立刻红）；`test/browser/check.mjs` 在「分析完成」的页面上断言那句实际用量（把 `actualTokens` 改成 0 立刻红）；回放夹具与 SSR 种子都带上 `tokens`。
+

@@ -522,3 +522,11 @@ chrome --headless=new --window-size=1180,1500 --virtual-time-budget=16000 \
 防线：`test/same.mjs` 八条断言（顺序无关、长大了的、降级的、新增、消失、多一段坏日志、截断、缺报告）；
 真机自测新增 `token-stable` 步骤，两次强制刷新后 `same: true`。
 
+
+## 73. 自动重试多花的那一次调用，页面上看不见
+
+`lib/review.js` 在「模型把预算花在思考上」时会用更大的 `maxTokens` 再试一次（bug 71 的修法）。重试成功后，页面只显示「耗时 48s」，用户不知道这次复核花了两倍的钱；失败了才报错，成功了反而没有任何痕迹。
+
+**修法**：`review()` 返回 `attempts`；`/review` 的 200 响应透出；客户端在「模型」那张卡的副文案后追加 `· 重试了 1 次（多花一次调用）`。
+
+**验证**：`test/review.mjs` 断言重试场景 `out.attempts === 2`；`test/route-fields.mjs` 从 `lib/client.js` 抽出 `review.attempts` 并核对响应确实带该字段（删掉路由里那一行立刻 `FAIL - the review response never sends: attempts`）；回放 `?mode=review` 的夹具 `attempts: 2`，断言页面出现「重试了 1 次（多花一次调用）」。

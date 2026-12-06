@@ -76,6 +76,7 @@ const report = {
 }
 const review = {
   model: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }, ms: 13866, reviewed: 5, skipped: 0, note: '看起来都是调试产物',
+  usage: { inputTokens: 8000, outputTokens: 900 },
   moved: [items[0].key, items[1].key, items[2].key], movedBytes: 167000,
   batch: { id: 'mwm3flop-pekl0l', count: 3, bytes: 167000 },
   asks: [{ key: items[3].key, path: items[3].path, tier: 'unsure', size: items[3].size, question: '这个启动脚本用过一次，还要留着复用吗？' }],

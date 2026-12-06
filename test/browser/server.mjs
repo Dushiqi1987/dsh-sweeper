@@ -237,6 +237,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, {
       model: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }, ms: 9600,
       reviewed: REPORT.items.length, skipped: 12, attempts: 2, hintsTotal: 96, hintsSkipped: 16, hintsCapped: true, note: 'harness', tiers: REPORT.tiers,
+      usage: { inputTokens: 8000, outputTokens: 2700, totalTokens: 10700 },
       auto: REPORT.items.filter(i => i.tier === 'safe').slice(0, 2),
       asks: REPORT.items.filter(i => i.tier === 'unsure').slice(0, 1)
         .map(i => ({ key: i.key, path: i.path, tier: i.tier, size: i.size, question: 'harness: still needed?' })),

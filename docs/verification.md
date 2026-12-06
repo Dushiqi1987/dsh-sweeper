@@ -555,3 +555,11 @@ bug 59 给规则扫描加了 `guardUnreadable`：只要本轮有会话日志打�
 
 **验证**：`test/agent.mjs` 的假 LLM 每次调用都发一个 `usage` 块，断言单次与多次累加（把 `addUsage` 去掉两条立刻红）；`test/browser/check.mjs` 在「分析完成」的页面上断言那句实际用量（把 `actualTokens` 改成 0 立刻红）；回放夹具与 SSR 种子都带上 `tokens`。
 
+
+## 77. 模型复核的 token 说明至今仍是估算
+
+上一轮（bug 76）让深度清理显示真实用量，但「模型复核」页签的说明还是「会花几千 token / 10–40 秒」，结果卡片也只有耗时。复核重试一次时会花两倍调用，用户无从判断。
+
+**修法**：`lib/review.js` 的流式循环收集 `usage`，并把它累加在**所有尝试**上（`usageTotal`），而不是最后一次覆盖；`/review` 响应加 `usage`；结果卡片的「模型」一格在耗时后面追加「实际约 10,700 tokens（输入 8,000 / 输出 2,700）」。
+
+**验证**：`test/review.mjs` 断言单次 4,000/120、重试两次累加 8,000/120（把 `usageTotal` 那三行去掉立刻红）；`test/browser/check.mjs` 在回放页断言那句实际用量（把 `reviewUsage` 置 0 立刻红）；`test/route-fields.mjs` 自动要求 `review.usage` 出现在响应里。

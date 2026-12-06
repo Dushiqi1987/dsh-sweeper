@@ -36,6 +36,8 @@ function fakeCtx(answer, calls) {
         config: { provider: 'test', model: 'test-model' },
         stream: async function* (opts) {
           calls.lastOpts = opts
+          // The host bills per call; the review must report what it was charged.
+          yield { type: 'usage', usage: { inputTokens: 4000, outputTokens: 120, totalTokens: 4120 } }
           yield { type: 'text-delta', text: answer }
           yield { type: 'finish', reason: { kind: 'stop' } }
         },
@@ -60,6 +62,7 @@ const hint = (i) => ({ key: 'D:\\tmp\\old-' + i + '.bin', path: 'D:\\tmp\\old-' 
   const hints = [hint(1), hint(2), hint(3)]
   const out = await review(fakeCtx('S x1 | junk', calls), { items: [], hints, hintsTruncated: true })
   ok(out.hintsCapped === true, 'a truncated hint walk is reported', out.hintsCapped)
+  ok(out.usage.inputTokens === 4000 && out.usage.outputTokens === 120, 'a single review reports the tokens it was billed', out.usage)
   const prompt = JSON.stringify(calls.lastOpts || {})
   ok(/还有更多没有列出来/.test(prompt), 'the model is told the hint list is incomplete', prompt.slice(0, 120))
 
@@ -129,6 +132,8 @@ const budgetCtx = (answerSecond) => {
             return {
               config: { provider: 'test', model: 'test-model' },
               stream: async function* () {
+                // Both attempts are billed, so the retry must add up, not replace.
+                yield { type: 'usage', usage: { inputTokens: 4000, outputTokens: 60, totalTokens: 4060 } }
                 if (first || !answerSecond) {
                   yield { type: 'reasoning-delta', text: 'thinking…' }
                   yield { type: 'finish', reason: { kind: 'max-tokens' } }
@@ -155,6 +160,7 @@ const budgetCtx = (answerSecond) => {
   ok(run.attempts() === 2, 'a budget-starved answer is retried once', run.attempts())
   ok(out.verdict.keep.length === 1, 'the retried answer is used', out.verdict)
   ok(out.attempts === 2, 'the result says it took two calls', out.attempts)
+  ok(out.usage.inputTokens === 8000 && out.usage.outputTokens === 120, 'usage from both attempts is summed, not replaced', out.usage)
 }
 
 {

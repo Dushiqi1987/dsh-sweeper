@@ -150,6 +150,7 @@ const cases = [
   ['deepLost', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'lost' }, deepErr: '后台已经没有这次分析的记录（DSH 可能重启过），返回的结果不会自己回来。' }],
   ['scanning', { status: 'loading', report: null, bgScan: { pass: 1, done: 12, total: 46, startedAt: Date.now() } }],
   ['scanningSecondPass', { status: 'loading', report: null, bgScan: { pass: 2, done: 44, total: 46, startedAt: Date.now() - 8000 } }],
+  ['scanningThirdPass', { status: 'loading', report: null, bgScan: { pass: 3, done: 3, total: 46, startedAt: Date.now() - 12000 } }],
   ['purgeDamaged', {
     status: 'ready', report, tab: 'trash',
     trash: { root: 'C:\\x', batches: [] },

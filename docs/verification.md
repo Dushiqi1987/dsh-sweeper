@@ -563,3 +563,10 @@ bug 59 给规则扫描加了 `guardUnreadable`：只要本轮有会话日志打�
 **修法**：`lib/review.js` 的流式循环收集 `usage`，并把它累加在**所有尝试**上（`usageTotal`），而不是最后一次覆盖；`/review` 响应加 `usage`；结果卡片的「模型」一格在耗时后面追加「实际约 10,700 tokens（输入 8,000 / 输出 2,700）」。
 
 **验证**：`test/review.mjs` 断言单次 4,000/120、重试两次累加 8,000/120（把 `usageTotal` 那三行去掉立刻红）；`test/browser/check.mjs` 在回放页断言那句实际用量（把 `reviewUsage` 置 0 立刻红）；`test/route-fields.mjs` 自动要求 `review.usage` 出现在响应里。
+## 78. 扫描横幅把遍数写死成「N/2」
+
+一条扫描最多会跑三遍：扫描进行中如果在别处删了或恢复了文件，`run()` 发现 epoch 变了就再扫一遍。横幅却写「第 N/2 遍」，第三遍会显示「第 3/2 遍」——分母来自早先只有两遍的实现，比真实上限还小。
+
+**修法**：`lib/client.js` 增加 `passLabel(pass)`，输出「第 N 遍」，N > 1 时附「盘上有变动，重新扫一遍」；回放服务的 `?pass=N` 必须在静态分支之前读（页面自己的 `/status` 不带 query）。
+
+**验证**：`check.mjs` 断言「第 2 遍（…）」存在、全页不出现「/2 遍」，并单独 dump 第三遍；把 `passLabel` 改回带 `/2` 后三条 FAIL，恢复后全绿。SSR 增加 `scanningThirdPass` 种子。

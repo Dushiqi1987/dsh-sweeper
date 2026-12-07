@@ -94,7 +94,11 @@ try {
   const scanDom = await dumpDom(`http://127.0.0.1:${PORT}/?scanning=1&stop=700`)
   const scanText = scanDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
   ok(/正在扫描/.test(scanText), 'a running pass is announced above the tabs')
-  ok(/第 2\/2 遍 · 31 \/ 46 个会话/.test(scanText), 'the banner counts the conversations it has walked')
+  ok(/第 2 遍（盘上有变动，重新扫一遍） · 31 \/ 46 个会话/.test(scanText), 'the banner counts the conversations it has walked')
+  ok(!/\/2 遍/.test(scanText), 'the banner never divides by a fixed two passes')
+  const thirdDom = await dumpDom(`http://127.0.0.1:${PORT}/?scanning=1&pass=3&stop=700`)
+  const thirdText = thirdDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+  ok(/第 3 遍/.test(thirdText) && !/\/2 遍/.test(thirdText), 'a third pass is still readable')
   ok(/不会从头再来/.test(scanText), 'the banner says leaving the page is safe')
   await new Promise((resolve) => http.get(`http://127.0.0.1:${PORT}/status?scanning=0`, (r) => { r.resume(); r.on('end', resolve) }).on('error', resolve))
 

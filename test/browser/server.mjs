@@ -96,6 +96,7 @@ function status() {
   }
 }
 
+let PASS = 2
 let SCAN_STICKY = false
 
 function json(res, code, body) {
@@ -116,7 +117,11 @@ const server = http.createServer(async (req, res) => {
   if (scanParam === '1') SCAN_STICKY = true
   // A later scenario must be able to switch the sticky scan off again, or one
   // assertion poisons every dump that follows it.
-  if (scanParam === '0') SCAN_STICKY = false
+  if (scanParam === '0') { SCAN_STICKY = false; PASS = 2 }
+  // Same reason as the sticky scan: the pass rides in on the document URL, and
+  // the page's own /status call cannot carry it.
+  const passParam = url.searchParams.get('pass')
+  if (passParam) PASS = Number(passParam) || PASS
 
   // Error walkthrough: FAIL=report,deep,trash,start makes the chosen endpoints
   // misbehave so the error cards and retry affordances can be inspected.
@@ -158,7 +163,7 @@ const server = http.createServer(async (req, res) => {
     if (!SCANNING) return json(res, 200, { scanning: false, job: null, hasReport: true, ageMs: 4000, lastError: null })
     return json(res, 200, {
       scanning: true,
-      job: { pass: 2, done: 31, total: 46, startedAt: Date.now() - 9000, finishedAt: 0, ms: 9000 },
+      job: { pass: PASS, done: 31, total: 46, startedAt: Date.now() - 9000, finishedAt: 0, ms: 9000 },
       hasReport: true, ageMs: 9000, lastError: null,
     })
   }

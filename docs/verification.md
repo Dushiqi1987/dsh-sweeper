@@ -584,3 +584,10 @@ v1.4 改成工具循环后，模型按**路径**回答，而不是按清单编�
 **修法**：额外的 `byPath` 表（`key → 候选`）。模型回答的路径归一化后若命中清单，就沿用那条候选（保留扫描器判定的 `kind`/`size`/`discovered`），只有真正清单外的路径才新建 `discovered` 条目。
 
 **验证**：`test/deep.mjs` 造一个 `.scratch/listed.mjs` 候选，`parsed.sweep` 用它的绝对路径回答，断言 `tier === "safe" && discovered === false`；同一批里清单外的 `fresh.mjs` 仍必须 `tier === "unsure" && discovered === true`。把 `byPath.get` 短路掉，第一条立刻红。
+## 81. 分析完第二页，第一页被顶掉了
+
+`/deep/plan` 只缓存第一页（offset 0），但 `/deep/start` 在 `offset > 0` 时也无条件写 `deepPlan = plan`。于是分析完第 25–48 段，切回页签（不带 `?refresh` 的 `/deep/plan` 命中缓存）看到的是第 25 段起的行，表头还写着「待分析对话」——分页按钮的「从第 25 段开始」和表头对不上，用户会以为第一批已经没了。
+
+**修法**：`/deep/start` 只在 `startOffset === 0` 时写缓存。结构守卫（`test/bookkeeping.mjs`）要求 `lib/index.js` 里恰好两处写 `deepPlan = plan`，且分别受 `offset === 0` 与 `startOffset === 0` 保护。
+
+**验证**：宿主自测 `planCache` —— 先 `GET /deep/plan?refresh=1`，再 `POST /deep/start {offset:24, only:[不存在的会话]}`（`only` 过滤为空，不发模型调用），再 `GET /deep/plan` 走缓存，断言 `before === 0`。把守卫去掉，第一步断言 `afterBefore === 24`。

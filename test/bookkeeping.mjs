@@ -14,6 +14,13 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const source = fs.readFileSync(path.join(here, '..', 'lib', 'index.js'), 'utf8').split('\n')
 
+// The plan cache is only the first window. Starting page two used to write it
+// unconditionally, so the tab reopened showing page two as page one.
+const startAt = source.findIndex((l) => /route\(BASE \+ '\/deep\/start'/.test(l))
+const planRouteAt = source.findIndex((l) => /route\(BASE \+ '\/deep\/plan'/.test(l))
+const planWrites = []
+source.forEach((line, i) => { if (!line.trim().startsWith('//') && /\bdeepPlan = plan\b/.test(line)) planWrites.push(i) })
+
 let failures = 0
 function ok(cond, name, extra) {
   if (cond) {
@@ -56,6 +63,12 @@ ok(restores.length >= 1, 'the restore route exists', restores.length)
 for (const at of restores) {
   ok(followedBefore(undefined, at, 'forgetRestored('), 'a restore at line ' + (at + 1) + ' forgets the restored keys')
 }
+
+ok(planWrites.length === 2, 'the plan cache is written in exactly two places', planWrites)
+const startWrite = planWrites.find((i) => i > startAt)
+ok(startWrite !== undefined && /startOffset === 0/.test(source[startWrite]), 'starting a later page keeps the cached first window', startWrite)
+const planWrite = planWrites.find((i) => i > planRouteAt && i < startAt)
+ok(planWrite !== undefined && /offset === 0/.test(source[planWrite]), 'the plan route caches only the first window', planWrite)
 
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')

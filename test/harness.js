@@ -147,6 +147,10 @@ const cases = [
   ['deepDialog', { status: 'ready', report, tab: 'deep', deepPlan, deepJob, dialog: { kind: 'deepDelete', keys: ['dk1', 'dk3'], count: 2, bytes: 8912, unsure: 1 } }],
   ['deepSkip', { status: 'ready', report, tab: 'deep', deepPlan: { week: 7, concurrency: 4, totalEstTokens: 0, skipped: 9, sessions: [] } }],
   ['deepSkip2', { status: 'ready', report, tab: 'deep', deepPlan: { ...deepPlan, skipped: 9 } }],
+  ['deepEmptyPage', {
+    status: 'ready', report, tab: 'deep',
+    deepPlan: { ...deepPlan, sessions: [], before: 24, total: 31, more: 0 },
+  }, { expect: [/这一页后面没有更多对话了/, /回到最前面/] }],
   ['deepMore', {
     status: 'ready', report, tab: 'deep',
     deepPlan: { ...deepPlan, before: 24, total: 31, more: 5 },

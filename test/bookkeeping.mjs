@@ -72,6 +72,13 @@ ok(planWrite !== undefined && /offset === 0/.test(source[planWrite]), 'the plan 
 
 // Starting a pass must not run an aged or invalidated plan: the page would
 // analyse rows it no longer shows.
+// Purging is a disk change like delete and restore: rows naming those paths
+// must be forgotten, and the plan counts recomputed.
+const purgeAt = source.findIndex((l) => /BASE \+ '\/purge'/.test(l))
+const statusAt = source.findIndex((l) => /BASE \+ '\/status'/.test(l))
+const purgeBody = purgeAt > 0 && statusAt > purgeAt ? source.slice(purgeAt, statusAt).join('\n') : ''
+ok(/noteDiskChanged\(\)/.test(purgeBody), 'a purge invalidates the report and the deep plan', purgeAt)
+
 const freshness = source.findIndex((l) => /const planFresh = !!deepPlan && deepPlanAt > 0 && Date\.now\(\) - deepPlanAt < cacheMs/.test(l))
 ok(freshness > startAt, 'starting a pass re-plans once the cached plan is stale or invalidated', freshness)
 

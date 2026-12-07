@@ -605,3 +605,10 @@ v1.4 改成工具循环后，模型按**路径**回答，而不是按清单编�
 **修法**：`const planFresh = !!deepPlan && deepPlanAt > 0 && Date.now() - deepPlanAt < cacheMs`；不新鲜或显式 `refresh` 时重新 `planDeep`，响应带 `replanned` 与 `plannedAt` 便于观察。
 
 **验证**：`test/bookkeeping.mjs` 要求 `lib/index.js` 的启动路径里有这一行（删掉即 `starting a pass re-plans once the cached plan is stale or invalidated`）；宿主自测 `planAge` 步骤先建计划、再 `__sweeperNoteChanged()`、再以空筛选启动，断言 `replanned: true`。
+## 84. 彻底删除之后，候选还在页面上
+
+`/purge` 只删回收站目录并回一个计数：没有 `noteDiskChanged()`，也没有把被删路径从深度结果、模型提议、报告里摘掉。于是批次已不可恢复，深度页签仍列着那些行，点「清理」只会得到一串 `refused`（the file is gone）。
+
+**修法**：`trash.purge()` 从清单里带回 `paths`；路由在成功删除后调用 `noteDiskChanged()`、`forgetRestored(deep, deepJob, paths)` 与 `forgetRestored(state.extra, null, paths)`，并按 `normKey` 从报告里 `dropKeys`；客户端删完若还有深度结果就重新取一次 `/deep/status`。
+
+**验证**：`test/trash.mjs` 断言 `purge` 返回的 `paths` 含被删文件；`test/bookkeeping.mjs` 要求 `/purge` 路由体内出现 `noteDiskChanged()`（删掉即 `a purge invalidates the report and the deep plan` 报红）。

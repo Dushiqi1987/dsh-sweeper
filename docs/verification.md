@@ -577,3 +577,10 @@ bug 59 给规则扫描加了 `guardUnreadable`：只要本轮有会话日志打�
 **修法**：`planDeep` 接受 `offset`，返回 `{ sessions, before, total, more }`；`/deep/plan?offset=N` 只在 offset 为 0 时用缓存；`/deep/start` 接受 `offset`，分析的就是页面上这一批；客户端在列表头部给「看下一批 / 回到最前面」，并在计数里写「另有 N 段没有列出 · 从第 N+1 段开始」。
 
 **验证**：`test/deep.mjs` 造 26 段对话，断言首页 24 + `more 2`、第二页 `before 24` 且 2 段、越界 offset 返回空页而不是报错；把 `slice(offset, offset+limit)` 改回 `slice(0, limit)` 后四条断言全红。SSR 增加 `deepMore` 种子（before 24 / more 5），断言「看下一批」「回到最前面」都能渲染。
+## 80. 模型一参与，「无脑删」就永远空着
+
+v1.4 改成工具循环后，模型按**路径**回答，而不是按清单编号。`vetDeepResult` 只查 `i1..iN` 表，查不到就当成「模型自己挖出来的文件」，标 `discovered: true`；而「可一键清理」的条件里有 `discovered !== true`。于是同一条 `.scratch` 脚本，模型点名它就一定落到「需要你判断」——页面上「无脑删」永远是 0 项，一键清理形同虚设。
+
+**修法**：额外的 `byPath` 表（`key → 候选`）。模型回答的路径归一化后若命中清单，就沿用那条候选（保留扫描器判定的 `kind`/`size`/`discovered`），只有真正清单外的路径才新建 `discovered` 条目。
+
+**验证**：`test/deep.mjs` 造一个 `.scratch/listed.mjs` 候选，`parsed.sweep` 用它的绝对路径回答，断言 `tier === "safe" && discovered === false`；同一批里清单外的 `fresh.mjs` 仍必须 `tier === "unsure" && discovered === true`。把 `byPath.get` 短路掉，第一条立刻红。

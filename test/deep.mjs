@@ -6,7 +6,7 @@
  *   node test/deep.js
  */
 
-import { runDeep, planDeep, parseReply, buildDigest, estimateTokens, forgetRestored, _internal } from '../lib/deep.js'
+import { runDeep, planDeep, parseReply, buildDigest, estimateTokens, forgetRestored, vetDeepResult, _internal } from '../lib/deep.js'
 import { normKey, joinPath } from '../lib/paths.js'
 import { cand as candFixture, keyOf } from './helpers.mjs'
 import fs from 'node:fs'
@@ -436,6 +436,29 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
   check('an offset past the end yields an empty page, not an error', past.sessions.length === 0 && past.before === 26 && past.total === 26, past.before + '/' + past.total)
   check('the conversations with the most candidates rank first', plan.sessions[0].candidates > 0 && plan.sessions[23].candidates === 0, plan.sessions.map((x) => x.candidates).join(','))
   check('the token estimate covers only the rows that will be sent', plan.totalEstTokens === plan.sessions.reduce((n, x) => n + x.estTokens, 0))
+  fs.rmSync(dir, { recursive: true, force: true })
+}
+
+if (true) {
+  // A tool-loop answer names paths. If the path is one the scanner already
+  // ranked, it must keep the scanner's tier: otherwise "one click" is empty in
+  // every agent-mode run, and the page always says 0 items.
+  const dir = fs.mkdtempSync(fsPath.join(os.tmpdir(), 'vet-path-'))
+  const listed = fsPath.join(dir, '.scratch', 'listed.mjs')
+  const fresh = fsPath.join(dir, '.scratch', 'fresh.mjs')
+  fs.mkdirSync(fsPath.dirname(listed), { recursive: true })
+  fs.writeFileSync(listed, 'x'.repeat(64))
+  fs.writeFileSync(fresh, 'y'.repeat(64))
+  const keyOf = (p) => normKey(p)
+  const base = (key, p) => ({ key: keyOf(key), path: keyOf(key), kind: 'scratch', size: 64 })
+  const session = { id: 'session-x', cwd: dir, ageDays: 9.3, _candidates: [base(listed, listed)] }
+  const parsed = { sweep: [{ id: listed, reason: 'one-off script' }], optional: [{ id: fresh, reason: 'looks unused' }], keep: [] }
+  const deps = { rejectionReason: async () => null, gitTracked: async () => false, scratchRe: /\.scratch/i, lstat: (p) => fs.lstatSync(p.startsWith(dir) ? p : listed) }
+  const out = await vetDeepResult(session, parsed, deps)
+  const gotListed = (out.sweep || []).find((x) => x.key === keyOf(listed))
+  const gotFresh = (out.optional || []).find((x) => x.key === keyOf(fresh))
+  check('a path the scanner already ranked keeps the scanner tier', !!gotListed && gotListed.tier === 'safe' && gotListed.discovered === false, JSON.stringify(gotListed && { tier: gotListed.tier, discovered: gotListed.discovered }))
+  check('a path the model dug up is still unsure', !!gotFresh && gotFresh.tier === 'unsure' && gotFresh.discovered === true, JSON.stringify(gotFresh && { tier: gotFresh.tier, discovered: gotFresh.discovered }))
   fs.rmSync(dir, { recursive: true, force: true })
 }
 

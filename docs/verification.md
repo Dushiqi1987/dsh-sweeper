@@ -591,3 +591,10 @@ v1.4 改成工具循环后，模型按**路径**回答，而不是按清单编�
 **修法**：`/deep/start` 只在 `startOffset === 0` 时写缓存。结构守卫（`test/bookkeeping.mjs`）要求 `lib/index.js` 里恰好两处写 `deepPlan = plan`，且分别受 `offset === 0` 与 `startOffset === 0` 保护。
 
 **验证**：宿主自测 `planCache` —— 先 `GET /deep/plan?refresh=1`，再 `POST /deep/start {offset:24, only:[不存在的会话]}`（`only` 过滤为空，不发模型调用），再 `GET /deep/plan` 走缓存，断言 `before === 0`。把守卫去掉，第一步断言 `afterBefore === 24`。
+## 82. 翻过最后一页，页面说「没有需要深度分析的对话」
+
+分页的空状态只有一种文案。当 `offset` 越过分页末尾时 `sessions` 为空，`before > 0`，但页面显示的是「没有需要深度分析的对话」——正看着的 24 段候选像是凭空消失了；而「回到最前面」按钮画在 `rows.length` 分支里，空页时根本不存在。
+
+**修法**：空状态区分两种：`before > 0` 时标题改成「这一页后面没有更多对话了」，说明前面已有多少段，`Empty` 组件新增 `action` 槽放「回到最前面」（`onPlan(true, 0)`）。
+
+**验证**：SSR 种子 `deepEmptyPage`（`sessions: []`、`before: 24`、`total: 31`）断言两句文案与按钮都在；把标题改回固定字符串即 `FAIL deepEmptyPage`。

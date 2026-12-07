@@ -570,3 +570,10 @@ bug 59 给规则扫描加了 `guardUnreadable`：只要本轮有会话日志打�
 **修法**：`lib/client.js` 增加 `passLabel(pass)`，输出「第 N 遍」，N > 1 时附「盘上有变动，重新扫一遍」；回放服务的 `?pass=N` 必须在静态分支之前读（页面自己的 `/status` 不带 query）。
 
 **验证**：`check.mjs` 断言「第 2 遍（…）」存在、全页不出现「/2 遍」，并单独 dump 第三遍；把 `passLabel` 改回带 `/2` 后三条 FAIL，恢复后全绿。SSR 增加 `scanningThirdPass` 种子。
+## 79. 「下一轮会轮到它们」是一句空头承诺
+
+深度清理的计划按「候选数 → 隐藏数 → 闲置天数」排序，然后切前 24 段。排序是确定的，所以每次点「重新估算」列出的还是同样 24 段——被截掉的对话永远轮不到，页面却写着「下一轮会轮到它们」。用户没有任何办法去分析排在后面的对话。
+
+**修法**：`planDeep` 接受 `offset`，返回 `{ sessions, before, total, more }`；`/deep/plan?offset=N` 只在 offset 为 0 时用缓存；`/deep/start` 接受 `offset`，分析的就是页面上这一批；客户端在列表头部给「看下一批 / 回到最前面」，并在计数里写「另有 N 段没有列出 · 从第 N+1 段开始」。
+
+**验证**：`test/deep.mjs` 造 26 段对话，断言首页 24 + `more 2`、第二页 `before 24` 且 2 段、越界 offset 返回空页而不是报错；把 `slice(offset, offset+limit)` 改回 `slice(0, limit)` 后四条断言全红。SSR 增加 `deepMore` 种子（before 24 / more 5），断言「看下一批」「回到最前面」都能渲染。

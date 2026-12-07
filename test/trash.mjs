@@ -81,7 +81,11 @@ check('the damaged batch is off the list afterwards', (await listBatches()).leng
 // like a crash the second time.
 await writeFile(fileA, payload)
 const twice = await quarantine([item(fileA, payload.length)], { note: 'twice' })
-await purge(twice.batch.id)
+const firstPurge = await purge(twice.batch.id)
+// A purge is unrecoverable: it has to name the paths it destroyed so the page
+// can drop rows that would otherwise fail on click.
+check('a purge names the paths it destroyed',
+  Array.isArray(firstPurge.paths) && firstPurge.paths.includes(fileA), JSON.stringify(firstPurge.paths))
 const second = await purge(twice.batch.id)
 check('purging the same batch twice answers missing the second time',
   second.purged === false && second.missing === true, JSON.stringify(second))

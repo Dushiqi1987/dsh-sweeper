@@ -70,6 +70,11 @@ ok(startWrite !== undefined && /startOffset === 0/.test(source[startWrite]), 'st
 const planWrite = planWrites.find((i) => i > planRouteAt && i < startAt)
 ok(planWrite !== undefined && /offset === 0/.test(source[planWrite]), 'the plan route caches only the first window', planWrite)
 
+// Starting a pass must not run an aged or invalidated plan: the page would
+// analyse rows it no longer shows.
+const freshness = source.findIndex((l) => /const planFresh = !!deepPlan && deepPlanAt > 0 && Date\.now\(\) - deepPlanAt < cacheMs/.test(l))
+ok(freshness > startAt, 'starting a pass re-plans once the cached plan is stale or invalidated', freshness)
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

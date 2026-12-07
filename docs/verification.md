@@ -598,3 +598,10 @@ v1.4 改成工具循环后，模型按**路径**回答，而不是按清单编�
 **修法**：空状态区分两种：`before > 0` 时标题改成「这一页后面没有更多对话了」，说明前面已有多少段，`Empty` 组件新增 `action` 槽放「回到最前面」（`onPlan(true, 0)`）。
 
 **验证**：SSR 种子 `deepEmptyPage`（`sessions: []`、`before: 24`、`total: 31`）断言两句文案与按钮都在；把标题改回固定字符串即 `FAIL deepEmptyPage`。
+## 83. 一小时前打开的计划，被当成现在的计划去跑
+
+`/deep/start` 在 `offset = 0` 且没要求刷新时直接用 `deepPlan`，既不看 `deepPlanAt` 的年龄，也不看 `noteDiskChanged()` 的作废——页签开着一小时后点「开始分析」，跑的是当时的排序与预估；在别的标签页清理过之后，这一批行也已经不在了。
+
+**修法**：`const planFresh = !!deepPlan && deepPlanAt > 0 && Date.now() - deepPlanAt < cacheMs`；不新鲜或显式 `refresh` 时重新 `planDeep`，响应带 `replanned` 与 `plannedAt` 便于观察。
+
+**验证**：`test/bookkeeping.mjs` 要求 `lib/index.js` 的启动路径里有这一行（删掉即 `starting a pass re-plans once the cached plan is stale or invalidated`）；宿主自测 `planAge` 步骤先建计划、再 `__sweeperNoteChanged()`、再以空筛选启动，断言 `replanned: true`。

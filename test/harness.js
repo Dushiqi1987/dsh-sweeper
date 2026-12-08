@@ -148,6 +148,12 @@ const cases = [
   ['deepNoRescan', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'done', finishedAt: Date.now() - 120000, baseline: report.scannedAt, scannedAt: report.scannedAt } },
     { expect: [/分析于 [^·]*\d{1,2}:\d{2}/, /^(?![\s\S]*之后在 [^·]*重新扫描过)/] }],
   ['deepErr2', { status: 'ready', report, tab: 'deep', deepPlan, deepErr: 'model is not configured' }],
+  // A pass that stopped at job level: no rows explain it, so the reason has to
+  // be on screen or the tab looks like a pass that simply found nothing.
+  ['deepFailed', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'failed', error: 'dsh-sweeper: model call failed: 401 unauthorized', sessions: [], totals: { ...deepJob.totals, done: 0 } } },
+    { expect: [/这次分析没有跑完/, /401 unauthorized/, /重新分析/] }],
+  ['deepCancelledEmpty', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'cancelled', sessions: [], sweep: [], optional: [], totals: { ...deepJob.totals, done: 0 } } },
+    { expect: [/已停止。这次没有得出任何结论/] }],
   ['deepDialog', { status: 'ready', report, tab: 'deep', deepPlan, deepJob, dialog: { kind: 'deepDelete', keys: ['dk1', 'dk3'], count: 2, bytes: 8912, unsure: 1 } }],
   ['deepSkip', { status: 'ready', report, tab: 'deep', deepPlan: { week: 7, concurrency: 4, totalEstTokens: 0, skipped: 9, sessions: [] } }],
   ['deepSkip2', { status: 'ready', report, tab: 'deep', deepPlan: { ...deepPlan, skipped: 9 } }],

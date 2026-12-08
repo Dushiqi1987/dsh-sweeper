@@ -669,3 +669,16 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 ```
 
 修完后 `deepDone` / `deepNoRescan` 立刻变红（`用时 1.0 s` 与种子里的 22 秒对不上，`分析于` 因为种子没给 `finishedAt` 根本没渲染），说明它们此前确实是空转；按真实种子改正后才变绿。这类「绿灯但没检查」的测试比没有测试更危险，因为它在报告里看上去是合格的。
+
+## 91. 整次分析失败时，页面一个字都不说
+
+`runDeep` 的失败会把原因写进 `job.error`（`lib/index.js:800`），但客户端从来没读过它。于是整个任务在模型层挂掉（401、超时、没配置模型）时，页面只显示「本次分析」和一个空列表——和「跑完了、什么都没找到」长得一模一样；如果连行都没有，则连错误框都不会出现（那个 `error` 是客户端自己的请求错误）。
+
+现在任务级失败渲染为：
+
+> 这次分析没有跑完：模型返回 401…（此时不会有任何文件被移动）　[重新分析]
+
+取消且零结果时也会说明「已停止。这次没有得出任何结论，重新分析会再花一次 token」，不再是一片空白。
+
+- 渲染断言：`deepFailed`（`state:'failed'`、`error:'dsh-sweeper: model call failed: 401 unauthorized'`、`sessions:[]`）必须出现「这次分析没有跑完」「401 unauthorized」「重新分析」；`deepCancelledEmpty`（cancelled、无行、无结果）必须出现「已停止」
+- 反向验证：把条件改成 `job && false && …` → `FAIL deepFailed`；恢复 → `ALL STATES OK`

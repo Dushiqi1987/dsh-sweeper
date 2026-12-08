@@ -619,3 +619,10 @@ v1.4 改成工具循环后，模型按**路径**回答，而不是按清单编�
 **修法**：`lib/index.js` 新增 `forgetPaths(paths)`（按路径同时清 deep 行、`state.extra` 与报告 key），`/delete` 与 `/review` 的两处自动清理都改用它。
 
 **验证**：`test/bookkeeping.mjs` 要求 `/delete` 路由体内出现 `forgetPaths(`，且 `/review` 路由体内至少两次。删掉前两处 → `2 check(s) failed`，恢复即绿。
+## 86. 重开设置页，深度结果消失了
+
+深度结果只存在客户端 state 里：关掉设置页（或刷新窗口）再打开，面板回到「还没有分析」，而宿主其实还留着那一整轮（`/deep/status` 有 job）。更糟的是，任何一次让报告变化的重新扫描（另一个页签清理、新文件出现）都会在 `publish()` 里把 `deepJob`/`deep` 清空——模型已经给出的结论被静默丢掉，页面上的行此后一点就只剩 `refused`。
+
+**修法**：`publish()` 只作废「计划」（`deepPlan`/`deepPlanAt`，它的计数来自 plan 时的 stat），不再清空模型结论；行在被执行时仍会按磁盘重新校验。客户端在挂载时读一次 `/deep/status`，宿主还有 job 就接着显示。
+
+**验证**：`test/bookkeeping.mjs` 要求 `publish()` 内没有 `deepJob = null`；回放页新增 `?keepJob=1`（宿主仍持有完成的一轮），断言重开后页面出现「本次分析」与对话标题；宿主自测新增 `deep-survives-rescan`：跑完一轮后强制重扫，`/deep/status` 仍返回同一个 job（实测 `kept: true, rows: 1`）。

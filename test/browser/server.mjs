@@ -15,6 +15,9 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 let STALE = process.env.STALE || ''
 let START_STALE = process.env.START_STALE === '1'
 let REVIEW_STALE = process.env.REVIEW_STALE === '1'
+// ?keepJob=1: the host still holds a finished pass, and the page must adopt it
+// on mount instead of showing an empty tab.
+let KEEP_JOB = process.env.KEEP_JOB === '1'
 const LOST = process.env.LOST || ''
 const root = path.resolve(here, '..')             // test/
 const repo = path.resolve(here, '..', '..')       // package root
@@ -51,6 +54,26 @@ const realSessions = REAL ? REAL.sessions.map(s => ({
 
 let start = 0
 let polls = 0
+
+// A finished pass the host never forgot: the page reloads, and the deep tab
+// has to show these rows instead of planning from scratch.
+function keptJob() {
+  const rows = SESSIONS.slice(0, 2).map((s, i) => ({
+    id: s.id, title: s.title, cwd: s.cwd, ageDays: s.ageDays, toolCalls: s.toolCalls,
+    candidates: s.candidates, hidden: s.hidden || 0, truncated: !!s.truncated,
+    estTokens: s.estTokens, status: 'done', agent: true, turns: 3, calls: 3,
+    cutShort: false, usage: { inputTokens: 4200 + i * 100, outputTokens: 900, totalTokens: 5100 },
+    ms: 1200 + i * 300, error: null, found: i === 0 ? SWEEP.length : 0,
+  }))
+  return {
+    id: 'mkeep001', state: 'done', startedAt: Date.now() - 60000, ms: 21000,
+    week: 7, concurrency: 4, model: 'opencode-go/deepseek-v4.1-flash',
+    totals: { sessions: rows.length, done: rows.length, failed: 0,
+      candidates: rows.reduce((n, r) => n + r.candidates, 0), hidden: 0,
+      estTokens: 2174, calls: 6, tokens: { input: 8500, output: 1800 }, ms: 21000 },
+    sessions: rows, sweep: SWEEP.slice(0, 3), optional: [], rejected: [],
+  }
+}
 
 function status() {
   polls += 1
@@ -138,6 +161,8 @@ const server = http.createServer(async (req, res) => {
     // read from the document request that carries the test parameters.
     if (url.searchParams.get('startStale') === '1') START_STALE = true
     if (url.searchParams.get('reviewStale') === '1') REVIEW_STALE = true
+    if (url.searchParams.get('keepJob') === '1') KEEP_JOB = true
+    if (url.searchParams.get('keepJob') === '0') KEEP_JOB = false
     try {
       const body = await readFile(STATIC[p])
       const type = p.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8'
@@ -212,6 +237,7 @@ const server = http.createServer(async (req, res) => {
   // after a DSH restart, which is also what a plugin reload is.
   if (p === '/plugins/dsh-sweeper/deep/status') {
     if (LOST === '1' && start) return json(res, 200, { job: null })
+    if (!start && KEEP_JOB) return json(res, 200, { job: keptJob() })
     return json(res, 200, { job: start ? status() : null })
   }
   if (p === '/plugins/dsh-sweeper/deep/cancel') return json(res, 200, { ok: true })

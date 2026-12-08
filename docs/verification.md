@@ -645,3 +645,27 @@ v1.4 改成工具循环后，模型按**路径**回答，而不是按清单编�
 - 渲染断言（`test/harness.js` 的 `deepDone`）：页面含 `分析于 HH:MM` 与 `用时 1.0 s`
 - 反向验证：删掉结束处那行 `job.finishedAt = ...` → 结构断言变红
 - 真机（宿主自测 `selftest.json`）：`{"state":"done","finishedAt":1796724383806,"ms":49270, ...}`，即 49.3 秒，之后两次轮询不变
+
+## 89. 分析之后又扫描过，旧结论仍当作当前结果
+
+深度分析的结论是基于某一次扫描的清单做的。用户跑完分析、改动文件、再点一次「重新扫描」之后，页面仍然把那份结论当作当前状态展示：行在、数字在、选中的键指向的是旧清单里的位置——没有任何地方说明「这份结论是在上一次扫描时算的」。
+
+现在 `deep/start` 在 job 上记下 `baseline`（当次 `report.scannedAt`），`deepView` 同时送出 `baseline` 与当前 `scannedAt`；页面只在两者不同、且任务已结束时，在结果上方加一行提示：
+
+> 这份结论基于 14:02 的扫描；之后在 15:10 重新扫描过，结论里的文件可能已经变了。
+
+- 结构断言（`test/bookkeeping.mjs`）：job 记录 `baseline` 取自报告扫描时间；`deepView` 送出 `baseline` 与 `scannedAt`；提示只在 `scannedAt > baseline` 时出现
+- 渲染断言（`test/harness.js`）：`deepDone`（baseline 早于 scannedAt）必须出现该提示；`deepNoRescan`（两者相同）必须不出现
+- 反向验证：把条件改成 `false` → `FAIL deepDone`；恢复 → `ALL STATES OK`
+
+## 90. 有一半的渲染断言其实什么都没断言
+
+`test/harness.js` 的用例约定是 `[name, seed, { expect: [...] }]`，但有些用例写成了 `[name, seed, [re, re]]`。运行器只读 `checks.expect`，于是这些用例的 `expect` 是 `undefined`，**一条断言都没跑**，却照样打印 `PASS`——包括「分析于 HH:MM」「用时 1.0 s」这类之前以为覆盖了的文案。
+
+修法：运行器同时接受两种形状
+
+```js
+const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || [])
+```
+
+修完后 `deepDone` / `deepNoRescan` 立刻变红（`用时 1.0 s` 与种子里的 22 秒对不上，`分析于` 因为种子没给 `finishedAt` 根本没渲染），说明它们此前确实是空转；按真实种子改正后才变绿。这类「绿灯但没检查」的测试比没有测试更危险，因为它在报告里看上去是合格的。

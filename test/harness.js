@@ -142,8 +142,11 @@ const cases = [
   ['deepPlan', { status: 'ready', report, tab: 'deep', deepPlan }],
   ['deepRun', { status: 'ready', report, tab: 'deep', deepPlan, deepJob }],
   ['deepSel2', { status: 'ready', report, tab: 'deep', deepPlan, deepJob, deepSelected: new Set(['dk3']) }],
-  ['deepDone', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'done', totals: { ...deepJob.totals, done: 3, candidates: 33 } } },
-    [/分析于 [^·]*\d{1,2}:\d{2}/, /用时 1\.0 s/]],
+  ['deepDone', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'done', startedAt: Date.now() - 60000, finishedAt: Date.now() - 10000, baseline: Date.now() - 3600000, scannedAt: Date.now(), totals: { ...deepJob.totals, done: 3, candidates: 33, ms: 50000 } } },
+    { expect: [/分析于 [^·]*\d{1,2}:\d{2}/, /用时 50\.0 s/, /这份结论基于 .* 的扫描；之后在 .* 重新扫描过/] }],
+  // No rescan since the pass: the notice would be noise.
+  ['deepNoRescan', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'done', finishedAt: Date.now() - 120000, baseline: report.scannedAt, scannedAt: report.scannedAt } },
+    { expect: [/分析于 [^·]*\d{1,2}:\d{2}/, /^(?![\s\S]*之后在 [^·]*重新扫描过)/] }],
   ['deepErr2', { status: 'ready', report, tab: 'deep', deepPlan, deepErr: 'model is not configured' }],
   ['deepDialog', { status: 'ready', report, tab: 'deep', deepPlan, deepJob, dialog: { kind: 'deepDelete', keys: ['dk1', 'dk3'], count: 2, bytes: 8912, unsure: 1 } }],
   ['deepSkip', { status: 'ready', report, tab: 'deep', deepPlan: { week: 7, concurrency: 4, totalEstTokens: 0, skipped: 9, sessions: [] } }],
@@ -185,7 +188,11 @@ for (const [name, s, checks] of cases) {
   global.__SEED = s
   try {
     const html = renderToString(React.createElement(captured))
-    const missing = ((checks && checks.expect) || []).filter((re) => !re.test(html))
+    // Cases may pass the expectations as `[re, re]` or as `{ expect: [re] }`.
+    // Only the second shape was read, so a case written the first way asserted
+    // nothing and still printed PASS — a green light over no check at all.
+    const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || [])
+    const missing = expect.filter((re) => !re.test(html))
     if (missing.length) throw new Error('missing text: ' + missing.map(String).join(', '))
     if (!html || html.length < 200) throw new Error('render produced ' + html.length + ' chars')
     const bad = html.match(/.{0,30}(undefined|NaN|\[object Object\]).{0,30}/)

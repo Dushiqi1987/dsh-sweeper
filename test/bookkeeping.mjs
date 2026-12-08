@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const source = fs.readFileSync(path.join(here, '..', 'lib', 'index.js'), 'utf8').split('\n')
+const client = fs.readFileSync(path.join(here, '..', 'lib', 'client.js'), 'utf8').split('\n')
 
 // The plan cache is only the first window. Starting page two used to write it
 // unconditionally, so the tab reopened showing page two as page one.
@@ -105,6 +106,7 @@ ok(freshness > startAt, 'starting a pass re-plans once the cached plan is stale 
 // no way to say when these results were actually made.
 const all = source.join('\n')
 const after = (at, pattern, n = 4) => source.slice(at, at + n).some((l) => pattern.test(l))
+const afterClient = (at, pattern, n = 8) => client.slice(at, at + n).some((l) => pattern.test(l))
 const doneAt = source.findIndex((l) => /job\.state = job\.cancelled \? 'cancelled' : 'done'/.test(l))
 const failedAt = source.findIndex((l) => /job\.state = 'failed'/.test(l))
 ok(doneAt > 0 && after(doneAt, /job\.finishedAt = Date\.now\(\)/), 'a completed pass records job.finishedAt', doneAt)
@@ -113,6 +115,24 @@ ok(
   all.includes('ms: (job.finishedAt || Date.now()) - job.startedAt,'),
   'deepView derives ms from finishedAt instead of now',
   source.findIndex((l) => /finishedAt \|\| Date\.now\(\)/.test(l)),
+)
+
+// A pass is planned against one scan. A later rescan changes the list under
+// it, so the job remembers which scan it started from and the view exposes the
+// current one; the page only speaks up when they differ.
+const jobStart = source.findIndex((l) => /baseline: \(state\.report && state\.report\.scannedAt\) \|\| 0,/.test(l))
+ok(jobStart > 0, 'a deep pass records the report scan it was planned against', jobStart)
+const viewAt = source.findIndex((l) => /baseline: job\.baseline \|\| 0,/.test(l))
+ok(
+  viewAt > 0 && after(viewAt, /scannedAt: \(state\.report && state\.report\.scannedAt\) \|\| 0,/),
+  'deepView exposes both the baseline and the current scan time',
+  viewAt,
+)
+const noticeAt = client.findIndex((l) => /job\.scannedAt > job\.baseline/.test(l))
+ok(
+  noticeAt > 0 && afterClient(noticeAt, /重新扫描过/),
+  'the page only warns about stale results when a rescan actually happened',
+  noticeAt,
 )
 
 if (failures) {

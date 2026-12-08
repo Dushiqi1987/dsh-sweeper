@@ -155,6 +155,19 @@ const cases = [
     status: 'ready', report, tab: 'deep',
     deepPlan: { ...deepPlan, before: 24, total: 31, more: 5 },
   }, { expect: [/看下一批/, /回到最前面/] }],
+  ['deepPartial', {
+    status: 'ready', report, tab: 'deep', deepPlan,
+    deepJob: {
+      ...deepJob, state: 'done',
+      totals: { ...deepJob.totals, sessions: 3, done: 2, failed: 1, candidates: 0, tokens: { input: 4000, output: 500 }, ms: 15000 },
+      sessions: [
+        { ...deepJob.sessions[0], status: 'done', found: 0 },
+        { ...deepJob.sessions[1], status: 'failed', error: 'deep pass failed: quota exceeded' },
+        { ...deepJob.sessions[2], status: 'done', found: 0 },
+      ],
+      sweep: [], optional: [], rejected: [],
+    },
+  }, { expect: [/模型看完了 2 段对话/, /1 段没能分析/, /^(?![\s\S]*没有建议删除任何文件)/] }],
   ['deepLost', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'lost' }, deepErr: '后台已经没有这次分析的记录（DSH 可能重启过），返回的结果不会自己回来。' }],
   ['scanning', { status: 'loading', report: null, bgScan: { pass: 1, done: 12, total: 46, startedAt: Date.now() } }],
   ['scanningSecondPass', { status: 'loading', report: null, bgScan: { pass: 2, done: 44, total: 46, startedAt: Date.now() - 8000 } }],

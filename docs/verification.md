@@ -626,3 +626,12 @@ v1.4 改成工具循环后，模型按**路径**回答，而不是按清单编�
 **修法**：`publish()` 只作废「计划」（`deepPlan`/`deepPlanAt`，它的计数来自 plan 时的 stat），不再清空模型结论；行在被执行时仍会按磁盘重新校验。客户端在挂载时读一次 `/deep/status`，宿主还有 job 就接着显示。
 
 **验证**：`test/bookkeeping.mjs` 要求 `publish()` 内没有 `deepJob = null`；回放页新增 `?keepJob=1`（宿主仍持有完成的一轮），断言重开后页面出现「本次分析」与对话标题；宿主自测新增 `deep-survives-rescan`：跑完一轮后强制重扫，`/deep/status` 仍返回同一个 job（实测 `kept: true, rows: 1`）。
+
+## 87. 没分析完的对话，被一句「没有建议删除任何文件」盖过去了
+
+深度分析里某段对话的模型调用失败（配额、超时、工具轮次用尽），或用户中途点了「停止」让后面的对话停在排队中，这些行都没有结论。可只要这一轮下来 `sweep` 与 `optional` 都是空的，页面就统一显示「模型看完了 N 段对话，没有建议删除任何文件」——其中 `N` 只统计成功的行，失败与排队的对话被这句话一起划进了「看过了」。
+
+**修法**：`lib/client.js` 新增 `emptySummary(job)`，按 `totals.sessions / done / failed` 分开表述：全部走完才是「看完了 N 段，没有建议删除」；有失败就说「N 段没能分析」，有没轮到的就说「N 段没轮到分析」，并提示这些对话没有结论、可以重试。
+
+**验证**：SSR 新增 `deepPartial` 种子（3 段：2 段成功、1 段失败、`sweep/optional` 皆空），断言出现「1 段没能分析」且**不出现**「没有建议删除任何文件」（用 `^(?![\s\S]*…)` 做否定断言）。把 `emptySummary` 换回旧文案 → `FAIL deepPartial`、`PROBLEMS: 1`；换回即 `ALL STATES OK`。
+

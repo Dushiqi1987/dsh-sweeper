@@ -635,3 +635,13 @@ v1.4 改成工具循环后，模型按**路径**回答，而不是按清单编�
 
 **验证**：SSR 新增 `deepPartial` 种子（3 段：2 段成功、1 段失败、`sweep/optional` 皆空），断言出现「1 段没能分析」且**不出现**「没有建议删除任何文件」（用 `^(?![\s\S]*…)` 做否定断言）。把 `emptySummary` 换回旧文案 → `FAIL deepPartial`、`PROBLEMS: 1`；换回即 `ALL STATES OK`。
 
+## 88. 深度结果不说「什么时候跑完的」，用时还会一直涨
+
+`deepView` 里的 `ms` 是 `Date.now() - job.startedAt`：任务结束后每次轮询都重算一遍，于是“用时”永远不会停，页面也拿不到“分析于几点”。用户隔了半天回到设置页，看到的是上一次的结论，却无法判断它是不是几分钟前刚跑的。
+
+现在任务结束时记一次 `job.finishedAt`（正常结束与失败两条路径都记），`ms` 改为 `finishedAt - startedAt`；页面在结果上方写「分析于 18:05，用时 49.3 s；之后再扫描不会自动重跑，需要重新分析」。
+
+- 结构断言（`test/bookkeeping.mjs`）：两条结束路径都写入 `finishedAt`，`deepView` 用 `finishedAt` 推 `ms`
+- 渲染断言（`test/harness.js` 的 `deepDone`）：页面含 `分析于 HH:MM` 与 `用时 1.0 s`
+- 反向验证：删掉结束处那行 `job.finishedAt = ...` → 结构断言变红
+- 真机（宿主自测 `selftest.json`）：`{"state":"done","finishedAt":1796724383806,"ms":49270, ...}`，即 49.3 秒，之后两次轮询不变

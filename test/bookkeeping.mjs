@@ -100,6 +100,21 @@ ok(/noteDiskChanged\(\)/.test(purgeBody), 'a purge invalidates the report and th
 const freshness = source.findIndex((l) => /const planFresh = !!deepPlan && deepPlanAt > 0 && Date\.now\(\) - deepPlanAt < cacheMs/.test(l))
 ok(freshness > startAt, 'starting a pass re-plans once the cached plan is stale or invalidated', freshness)
 
+// A finished pass keeps the moment it ended. `ms` used to be recomputed as
+// now - startedAt on every poll, so the duration kept growing and the page had
+// no way to say when these results were actually made.
+const all = source.join('\n')
+const after = (at, pattern, n = 4) => source.slice(at, at + n).some((l) => pattern.test(l))
+const doneAt = source.findIndex((l) => /job\.state = job\.cancelled \? 'cancelled' : 'done'/.test(l))
+const failedAt = source.findIndex((l) => /job\.state = 'failed'/.test(l))
+ok(doneAt > 0 && after(doneAt, /job\.finishedAt = Date\.now\(\)/), 'a completed pass records job.finishedAt', doneAt)
+ok(failedAt > doneAt && after(failedAt, /job\.finishedAt = Date\.now\(\)/), 'a failed pass records job.finishedAt too', failedAt)
+ok(
+  all.includes('ms: (job.finishedAt || Date.now()) - job.startedAt,'),
+  'deepView derives ms from finishedAt instead of now',
+  source.findIndex((l) => /finishedAt \|\| Date\.now\(\)/.test(l)),
+)
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

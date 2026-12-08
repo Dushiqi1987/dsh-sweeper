@@ -119,6 +119,13 @@ try {
   const doneText = doneDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
   ok(/实际约 10,200 tokens（输入 9,000 \/ 输出 1,200）/.test(doneText), 'a finished pass shows the tokens the host actually billed, not the estimate')
   ok(/到工具上限，结论可能不全/.test(doneText), 'a conversation cut off by the tool budget says so')
+  // A page that opens while the host still holds the pass must adopt it: the
+  // rows were never gone, only the page's memory of them was.
+  const keptDom = await dumpDom(`http://127.0.0.1:${PORT}/?mode=tab&tab=deep&keepJob=1&stop=2200`)
+  const keptText = keptDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+  ok(/本次分析/.test(keptText), 'a reopened page shows the pass the host still has')
+  ok(/P4b mock launch/.test(keptText), 'and the conversations it covered')
+  await dumpDom(`http://127.0.0.1:${PORT}/?mode=tab&tab=deep&keepJob=0&stop=600`)
 
   // Empty walkthrough: with nothing to clean the page must say one thing, not
   // two empty sections sitting under a "it is clean" card.
@@ -166,11 +173,31 @@ try {
       r.on('end', () => { try { resolve(JSON.parse(b)) } catch { resolve({}) } })
     }).on('error', () => resolve({}))
   })
-  const before = await log()
-  await dumpDom(`http://127.0.0.1:${PORT}/?mode=deepStale&startStale=1&stop=3600`)
-  const after = await log()
-  ok(after.start - before.start === 1, 'the stale start is attempted exactly once')
-  ok(after.report - before.report >= 2, 'a stale start token triggers a rescan instead of a dead retry')
+  // A fresh server: the page adopts whatever pass the host still holds, and a
+  // stale start is only reachable when there is none. Reusing the shared one
+  // would hand this page the previous test's finished job and hide the button.
+  const staleServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: { ...process.env, PORT: String(PORT + 3) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let staleReady = false
+  staleServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) staleReady = true })
+  const logAt = (port) => new Promise((resolve) => {
+    http.get(`http://127.0.0.1:${port}/__log`, (r) => {
+      let b = ''
+      r.on('data', (d) => { b += d })
+      r.on('end', () => { try { resolve(JSON.parse(b)) } catch { resolve({}) } })
+    }).on('error', () => resolve({}))
+  })
+  try {
+    for (let i = 0; i < 50 && !staleReady; i++) await wait(100)
+    if (!staleReady) throw new Error('stale replay server did not start')
+    const before = await logAt(PORT + 3)
+    await dumpDom(`http://127.0.0.1:${PORT + 3}/?mode=deepStale&startStale=1&stop=3600`)
+    const after = await logAt(PORT + 3)
+    ok(after.start - before.start === 1, 'the stale start is attempted exactly once')
+    ok(after.report - before.report >= 2, 'a stale start token triggers a rescan instead of a dead retry')
+  } finally { staleServer.kill() }
 
   // The same dead end used to exist on the review path: the model finished
   // reading a list that had been replaced, the server answered 409 stale, and

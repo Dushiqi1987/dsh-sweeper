@@ -83,6 +83,13 @@ const revBody = revAt > 0 && reviewEnd > revAt ? source.slice(revAt, reviewEnd).
 const forgetCalls = (revBody.match(/forgetPaths\(/g) || []).length
 ok(forgetCalls >= 2, 'both review auto-cleanups forget their paths', revAt, 'found ' + forgetCalls)
 
+// Findings from the model belong to the disk, not to one report: a rescan that
+// changes the list must not clear them while the page still shows them.
+const publishAt = source.findIndex((l) => /const publish = \(report\) =>/.test(l))
+const runAt = source.findIndex((l) => /const run = async \(force\) =>/.test(l))
+const publishBody = publishAt > 0 && runAt > publishAt ? source.slice(publishAt, runAt).join('\n') : ''
+ok(!/deepJob = null/.test(publishBody), 'a rescan keeps the model findings it already has', publishAt)
+
 // Purging is a disk change like delete and restore: rows naming those paths
 // must be forgotten, and the plan counts recomputed.
 const purgeAt = source.findIndex((l) => /BASE \+ '\/purge'/.test(l))

@@ -72,6 +72,17 @@ ok(planWrite !== undefined && /offset === 0/.test(source[planWrite]), 'the plan 
 
 // Starting a pass must not run an aged or invalidated plan: the page would
 // analyse rows it no longer shows.
+// A cleanup started from one tab must also clear the model's rows: they name
+// the same paths and would otherwise only refuse on the next click.
+const delAt = source.findIndex((l) => /BASE \+ '\/delete'/.test(l))
+const revAt = source.findIndex((l) => /BASE \+ '\/review'/.test(l))
+const delBody = delAt > 0 && revAt > delAt ? source.slice(delAt, revAt).join('\n') : ''
+ok(/forgetPaths\(/.test(delBody), 'a manual cleanup forgets the model rows for those paths', delAt)
+const reviewEnd = source.findIndex((l) => /BASE \+ '\/deep\/plan'/.test(l))
+const revBody = revAt > 0 && reviewEnd > revAt ? source.slice(revAt, reviewEnd).join('\n') : ''
+const forgetCalls = (revBody.match(/forgetPaths\(/g) || []).length
+ok(forgetCalls >= 2, 'both review auto-cleanups forget their paths', revAt, 'found ' + forgetCalls)
+
 // Purging is a disk change like delete and restore: rows naming those paths
 // must be forgotten, and the plan counts recomputed.
 const purgeAt = source.findIndex((l) => /BASE \+ '\/purge'/.test(l))

@@ -612,3 +612,10 @@ v1.4 改成工具循环后，模型按**路径**回答，而不是按清单编�
 **修法**：`trash.purge()` 从清单里带回 `paths`；路由在成功删除后调用 `noteDiskChanged()`、`forgetRestored(deep, deepJob, paths)` 与 `forgetRestored(state.extra, null, paths)`，并按 `normKey` 从报告里 `dropKeys`；客户端删完若还有深度结果就重新取一次 `/deep/status`。
 
 **验证**：`test/trash.mjs` 断言 `purge` 返回的 `paths` 含被删文件；`test/bookkeeping.mjs` 要求 `/purge` 路由体内出现 `noteDiskChanged()`（删掉即 `a purge invalidates the report and the deep plan` 报红）。
+## 85. 在一个页签清理，另一个页签还在列同一文件
+
+`/delete` 只从发起它的那一份清单里摘 key（扫描页走 `dropKeys`，深度页只改自己的行，提议只改 `state.extra`），而 `forgetRestored()` 只在 `/restore` 与 `/purge` 里调。于是从扫描页清掉的文件，深度页签与模型提议仍列着，点下去只会得到 `refused`（the file is gone）。
+
+**修法**：`lib/index.js` 新增 `forgetPaths(paths)`（按路径同时清 deep 行、`state.extra` 与报告 key），`/delete` 与 `/review` 的两处自动清理都改用它；`/purge` 沿用相同逻辑。
+
+**验证**：`test/bookkeeping.mjs` 要求 `/delete` 路由体内出现 `forgetPaths(`，且 `/review` 路由体内至少两次（自动清理 + 提议清理）。删掉前两处 → `2 check(s) failed`，恢复即绿。

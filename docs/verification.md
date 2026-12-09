@@ -717,3 +717,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 现象：已经成功复核过一次后再点「再复核一次」，这次失败时错误卡只说「此时不会有任何文件被移动」，而下面仍是上一次的判定与「已移入回收站 N 项」。两组信息放在一起，像是这次失败也移动了文件，或者那些统计属于这次尝试。
 - 修法：`lib/client.js` 的错误卡在已有上一次结果时改说「这次尝试没有移动任何文件；下面显示的是上一次成功的复核结果。」
 - 验证：`test/harness.js` 新增 `reviewErrStale`（`review` + `reviewErr`），断言出现「上一次成功的复核结果」「这次尝试没有移动任何文件」；`reviewErr`（没有旧结果）断言不出现该句；把 `review ?` 改成 `false ?` 立刻 `FAIL reviewErrStale`。
+
+### 96. A cleanup where every file had changed looked like a server bug
+
+- 现象：扫描之后文件被改过（或被别的程序挪走），点「清理」时每个文件都在复核阶段失败：页面弹红色「请重试」，既不说是哪些文件，也不说为什么——而重试永远会得到同样的结果。
+- 原因：`lib/trash.js` 的 `quarantine()` 在「一个都没能移动」时 `throw new Error('nothing could be moved: …')`，这个错误没有 `status`，路由按 500 处理；逐文件的原因被丢掉，空批次目录虽然删了，用户也看不到发生了什么。
+- 修法：改成正常返回 `{ batch: null, moved: [], movedPaths: [], failed }`，让 `/delete` 把每个文件的原因交给页面（「没有文件被移动」+ 原因），空批次目录仍然不留下。
+- 验证：`test/trash.mjs` 用一个记录尺寸与实际不符的文件调 `quarantine`，断言 `batch === null`、`failed[0].reason` 含 `changed size`、文件仍在原处、没有多出空批次；把返回值改回 `throw` 立刻抛错。

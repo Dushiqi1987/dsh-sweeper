@@ -130,7 +130,15 @@ const cases = [
   ['loading', { status: 'loading', report: null }],
   ['ready', { status: 'ready', report }],
   ['refreshing', { status: 'refreshing', report }],
-  ['empty', { status: 'ready', report: { ...report, items: [], tiers: { safe: { count: 0, bytes: 0 }, unsure: { count: 0, bytes: 0 } } } }],
+  ['empty', { status: 'ready', report: { ...report, items: [], tiers: { safe: { count: 0, bytes: 0 }, unsure: { count: 0, bytes: 0 } } } },
+    { expect: [/很干净/, /^(?![\s\S]*日志读不出来)/] }],
+  // Nothing to clean, but some logs could not be read: the headline must not
+  // claim cleanliness over conversations that were never looked at.
+  ['emptyUnreadable', {
+    status: 'ready',
+    report: { ...report, items: [], tiers: { safe: { count: 0, bytes: 0 }, unsure: { count: 0, bytes: 0 } },
+      unreadable: ['sess-a', 'sess-b'], stats: { ...report.stats, demoted: 2 } },
+  }, { expect: [/没有找到可以清理的东西/, /2 个会话的日志读不出来/, /^(?![\s\S]*很干净)/] }],
   ['error', { status: 'error', error: 'sessionPersistence service is not available' }],
   ['review', { status: 'ready', report, tab: 'review', review }],
   ['reviewSel', { status: 'ready', report, tab: 'review', review, extraSelected: new Set(['x3']) }],

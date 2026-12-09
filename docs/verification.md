@@ -698,3 +698,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 验证：`reviewStale` PASS（出现「这份复核基于」「重新扫描过」）、`reviewFresh` PASS（不应出现）；反向把条件改成 `false && …` → `FAIL reviewStale`，恢复 → `ALL STATES OK`。
 
 上一轮（91）的深度基线提示 `job.baseline` 也读同一个字段，之前一直是 0，这次一并修好。
+
+### 93. A pass the host forgot left its rows saying 分析中…
+
+- 现象：插件重载或 DSH 重启后，之前正在跑的深度分析在页面上仍显示「分析中…」「排队中」，进度条没了、行状态却永远不变——看起来还在干活。
+- 修法：`lib/client.js` 在 `job.state === 'lost'` 时用 `rowStatus()` 把 `running`/`queued` 统一显示成「已中断」，不再声称仍在分析。
+- 验证：`test/harness.js` 的 `deepLost` 种子使用真实 job 行（`running`/`queued`），断言出现「已中断」且不出现「分析中…」「排队中」；把 `dead` 改成 `false` 立刻红。
+- 回放：`test/browser/server.mjs` 的 `LOST=1` 改为「第一次 `/deep/status` 返回带运行中行的 job，之后返回 `null`」，复现重载序列；`check.mjs` 在该模式下断言行变「已中断」，原先三项「已完成分析」的断言改为只在非 LOST 模式运行（那三项在 LOST 下必然误报，掩盖真实回归）。

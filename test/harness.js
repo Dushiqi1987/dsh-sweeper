@@ -184,7 +184,7 @@ const cases = [
       sweep: [], optional: [], rejected: [],
     },
   }, { expect: [/模型看完了 2 段对话/, /1 段没能分析/, /^(?![\s\S]*没有建议删除任何文件)/] }],
-  ['deepLost', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'lost' }, deepErr: '后台已经没有这次分析的记录（DSH 可能重启过），返回的结果不会自己回来。' }],
+  ['deepLost', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'lost' }, deepErr: '后台已经没有这次分析的记录（DSH 可能重启过），返回的结果不会自己回来。' }, { expect: [/已中断/, /^(?![\s\S]*分析中…)/, /^(?![\s\S]*排队中)/] }],
   ['scanning', { status: 'loading', report: null, bgScan: { pass: 1, done: 12, total: 46, startedAt: Date.now() } }],
   ['scanningSecondPass', { status: 'loading', report: null, bgScan: { pass: 2, done: 44, total: 46, startedAt: Date.now() - 8000 } }],
   ['scanningThirdPass', { status: 'loading', report: null, bgScan: { pass: 3, done: 3, total: 46, startedAt: Date.now() - 12000 } }],

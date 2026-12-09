@@ -18,6 +18,7 @@ let REVIEW_STALE = process.env.REVIEW_STALE === '1'
 // ?keepJob=1: the host still holds a finished pass, and the page must adopt it
 // on mount instead of showing an empty tab.
 let KEEP_JOB = process.env.KEEP_JOB === '1'
+let lostPolls = 0
 const LOST = process.env.LOST || ''
 const root = path.resolve(here, '..')             // test/
 const repo = path.resolve(here, '..', '..')       // package root
@@ -236,7 +237,13 @@ const server = http.createServer(async (req, res) => {
   // LOST=1 simulates the host forgetting a running job — exactly what happens
   // after a DSH restart, which is also what a plugin reload is.
   if (p === '/plugins/dsh-sweeper/deep/status') {
-    if (LOST === '1' && start) return json(res, 200, { job: null })
+    // The page gets one status carrying the running rows, then the host forgets
+    // them: that is the sequence a plugin reload produces.
+    if (LOST === '1' && start) {
+      lostPolls += 1
+      if (lostPolls === 1) return json(res, 200, { job: status() })
+      return json(res, 200, { job: null })
+    }
     if (!start && KEEP_JOB) return json(res, 200, { job: keptJob() })
     return json(res, 200, { job: start ? status() : null })
   }

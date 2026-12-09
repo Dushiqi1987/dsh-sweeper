@@ -113,6 +113,14 @@ try {
   ok(/github\.com\/Dushiqi1987\/dsh-sweeper\/issues\/new/.test(linkDom), 'the page links to the issue tracker')
   ok(/点个 star|点个 star 支持一下/.test(linkDom), 'the page asks for a star')
   ok(/日志过长，只读了前面一部分/.test(deepText), 'a very long log says it was only read in part')
+  // The finished-pass copy only exists in a normal run; LOST simulates the host
+  // having forgotten the pass, so it checks the opposite thing.
+  if (process.env.LOST) {
+    const lostDom = await dumpDom(`http://127.0.0.1:${PORT}/?mode=deep&stop=3500`)
+    const lostText = lostDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/已中断/.test(lostText), 'a lost pass marks its unfinished conversations interrupted')
+    ok(!/分析中…/.test(lostText) && !/排队中/.test(lostText), 'a lost pass leaves no row claiming to still be working')
+  } else {
   // The cut-short note only exists on a finished row, so this one has to run the
   // analysis instead of just looking at the plan.
   const doneDom = await dumpDom(`http://127.0.0.1:${PORT}/?mode=deep&stop=7000`)
@@ -126,6 +134,7 @@ try {
   ok(/本次分析/.test(keptText), 'a reopened page shows the pass the host still has')
   ok(/P4b mock launch/.test(keptText), 'and the conversations it covered')
   await dumpDom(`http://127.0.0.1:${PORT}/?mode=tab&tab=deep&keepJob=0&stop=600`)
+  }
 
   // Empty walkthrough: with nothing to clean the page must say one thing, not
   // two empty sections sitting under a "it is clean" card.

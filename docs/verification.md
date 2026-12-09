@@ -724,3 +724,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 原因：`lib/trash.js` 的 `quarantine()` 在「一个都没能移动」时 `throw new Error('nothing could be moved: …')`，这个错误没有 `status`，路由按 500 处理；逐文件的原因被丢掉，空批次目录虽然删了，用户也看不到发生了什么。
 - 修法：改成正常返回 `{ batch: null, moved: [], movedPaths: [], failed }`，让 `/delete` 把每个文件的原因交给页面（「没有文件被移动」+ 原因），空批次目录仍然不留下。
 - 验证：`test/trash.mjs` 用一个记录尺寸与实际不符的文件调 `quarantine`，断言 `batch === null`、`failed[0].reason` 含 `changed size`、文件仍在原处、没有多出空批次；把返回值改回 `throw` 立刻抛错。
+
+### 97. Restoring a batch with no record deleted its files
+
+- 现象：回收站里可能出现「清单是空的、但里面有文件」的批次（崩溃发生在移动文件之后、写清单记录之前）。点「恢复」时，代码按空清单处理：没有任何文件被“恢复”，随后又把整个批次目录删掉——文件就此消失，页面却显示「恢复 0 个文件」。
+- 修法：`lib/trash.js` 的 `restore()` 在清单与 journal 都没有记录、而目录里确实有文件时抛 409「这批文件没有原位置记录，只能彻底删除」；`listBatches()` 对这类批次按实际文件数/字节报告并标 `stranded: true`；`lib/client.js` 对 stranded 批次禁用「恢复」，显示「没有记录 · 只能整批删除」。
+- 验证：`test/trash.mjs` 手工造一个 entries 为空的批次 + 一个文件，断言列表 count/bytes 正确、`stranded === true`、`restore()` 抛 409、文件仍在、`purge()` 能删除；把守卫改成 `if (false)` 后 `restore refuses` 立刻红。`test/harness.js` 新增 `trashStranded` 断言页面出现「没有记录」「只能整批删除」。

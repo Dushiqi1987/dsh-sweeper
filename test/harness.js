@@ -147,6 +147,11 @@ const cases = [
   ['reviewFresh', { status: 'ready', report, tab: 'review', review: { ...review, scannedAt: report.scannedAt } },
     { expect: [/^(?![\s\S]*这份复核基于)/] }],
   ['trash', { status: 'ready', report, tab: 'trash', trash }],
+  // A batch with no manifest entries: restoring it would delete files it cannot
+  // place, so the page must offer purge only and say why.
+  ['trashStranded', { status: 'ready', report, tab: 'trash',
+    trash: { root: trash.root, batches: [{ id: 'mwstrand-abc123', createdAt: Date.now() - 3600000, kind: 'quarantine', note: '', count: 3, bytes: 4096, stranded: true }] } },
+    { expect: [/没有记录/, /只能整批删除/] }],
   ['dialog', { status: 'ready', report, dialog: { kind: 'delete', keys: [], count: 3, bytes: 167000, unsure: 1 } }],
   ['purge', { status: 'ready', report, tab: 'trash', trash, dialog: { kind: 'purge', batchId: 'mwm3flop-pekl0l', count: 3, bytes: 167000 } }],
   ['selected', { status: 'ready', report, selected: new Set([items[0].key, items[3].key]) }],

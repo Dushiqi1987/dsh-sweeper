@@ -45,6 +45,19 @@ check('restore names the files it put back', Array.isArray(restored.restoredPath
 check('the bytes survive the round trip', (await readFile(fileA, 'utf8')) === payload)
 check('a fully restored batch disappears from the list', (await listBatches()).length === 0)
 
+// A scan that went stale: the file changed between the scan and the cleanup.
+// Nothing can move; the caller needs the per-file reason, not a 500 telling the
+// user to retry something that will never succeed.
+const staleFile = join(work, 'stale.txt')
+await writeFile(staleFile, payload)
+const batchesBefore = (await listBatches()).length
+const staleOut = await quarantine([item(staleFile, payload.length + 5)], { note: 'stale' })
+check('a pass where every file changed returns no batch', staleOut.batch === null, JSON.stringify(staleOut.batch))
+check('the per-file reason survives the empty pass', !!(staleOut.failed && staleOut.failed[0] && /changed size/.test(staleOut.failed[0].reason)),
+  JSON.stringify(staleOut.failed))
+check('the file is still where it was', (await readFile(staleFile, 'utf8')) === payload)
+check('no empty batch is left behind', (await listBatches()).length === batchesBefore)
+
 // restore vs purge on the same batch: exactly one may win.
 const again = await quarantine([item(fileA, payload.length)], { note: 'race' })
 const id = again.batch.id

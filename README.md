@@ -18,7 +18,7 @@
 
 ![扫描结果：两档候选、真实路径与模型给出的原因](https://raw.githubusercontent.com/Dushiqi1987/dsh-sweeper/HEAD/docs/store/scan.png)
 
-**模型复核**：一次调用给整份清单评档，清单外还发现的新候选也在这里。
+**模型复核**：一次调用给整份清单评档，清单外还发现的新候选也在这里。复核结果会标出它基于哪一次扫描；之后重新扫描过、清单变了时，页面会提示旧判定可能已不适用。
 
 ![模型复核：模型逐条给判定，有疑问的直接反问你](https://raw.githubusercontent.com/Dushiqi1987/dsh-sweeper/HEAD/docs/store/model-review.png)
 

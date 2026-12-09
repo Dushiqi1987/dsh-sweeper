@@ -682,3 +682,19 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 
 - 渲染断言：`deepFailed`（`state:'failed'`、`error:'dsh-sweeper: model call failed: 401 unauthorized'`、`sessions:[]`）必须出现「这次分析没有跑完」「401 unauthorized」「重新分析」；`deepCancelledEmpty`（cancelled、无行、无结果）必须出现「已停止」
 - 反向验证：把条件改成 `job && false && …` → `FAIL deepFailed`；恢复 → `ALL STATES OK`
+
+## 92. 复核结论没有记「基于哪次扫描」
+
+`lib/client.js` 原本没有地方能判断「这份复核是对着哪份清单算的」。补上提示后测试始终是红的，顺着查下去发现根因在服务端：`lib/scan.js` 的 report 只有 `generatedAt`，**从来没有 `scannedAt`**；`lib/index.js:228` 读到的 `state.report.scannedAt` 恒为 0，所以「复核基于 14:02 的扫描、之后 15:10 重新扫描过」这类提示在真机上一辈子不会出现。
+
+修法：
+
+- `lib/scan.js` 的 report 增加 `scannedAt: now`（与 `generatedAt` 同值；后者是页面画图用的，前者是给复核/深度做基线的）
+- `/review` 的响应也带 `scannedAt`（这次复核针对的那次扫描），客户端直接用它和当前 `report.scannedAt` 比较——不靠客户端在收到响应时自己补，避免复核期间刚好重扫时把旧判定标成新的
+- 客户端在两者不等时渲染提示，重扫后旧判定不再被当成现状
+- `test/harness.js` 自带一份 `report` 对象（不是 fixtures 的 `REPORT`），原来没有 `scannedAt`，种子算出 `NaN`；补上后 useState 种子才真正生效
+- `test/contract.mjs` 增加断言：fixture 的 `REPORT.scannedAt` 必须是正数
+
+验证：`reviewStale` PASS（出现「这份复核基于」「重新扫描过」）、`reviewFresh` PASS（不应出现）；反向把条件改成 `false && …` → `FAIL reviewStale`，恢复 → `ALL STATES OK`。
+
+上一轮（91）的深度基线提示 `job.baseline` 也读同一个字段，之前一直是 0，这次一并修好。

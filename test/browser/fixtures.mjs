@@ -12,6 +12,7 @@ export const ITEM = (key, size, days, extra) => ({
 })
 
 export const REPORT = {
+  scannedAt: 1797000000000,
   generatedAt: 1795278000000,
   token: 'tk-harness',
   trashRoot: 'C:\\Users\\demo\\.dsh\\plugin-data\\dsh-sweeper\\trash',

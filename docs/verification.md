@@ -730,3 +730,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 现象：回收站里可能出现「清单是空的、但里面有文件」的批次（崩溃发生在移动文件之后、写清单记录之前）。点「恢复」时，代码按空清单处理：没有任何文件被“恢复”，随后又把整个批次目录删掉——文件就此消失，页面却显示「恢复 0 个文件」。
 - 修法：`lib/trash.js` 的 `restore()` 在清单与 journal 都没有记录、而目录里确实有文件时抛 409「这批文件没有原位置记录，只能彻底删除」；`listBatches()` 对这类批次按实际文件数/字节报告并标 `stranded: true`；`lib/client.js` 对 stranded 批次禁用「恢复」，显示「没有记录 · 只能整批删除」。
 - 验证：`test/trash.mjs` 手工造一个 entries 为空的批次 + 一个文件，断言列表 count/bytes 正确、`stranded === true`、`restore()` 抛 409、文件仍在、`purge()` 能删除；把守卫改成 `if (false)` 后 `restore refuses` 立刻红。`test/harness.js` 新增 `trashStranded` 断言页面出现「没有记录」「只能整批删除」。
+
+### 98. "很干净" over conversations it could not read
+
+- 现象：一次扫描里如果有会话日志读不出来（被别的进程占着、文件损坏），这些会话会被整体跳过，原本能一键清理的条目也会降级；但当最终没有条目时，页面仍显示「很干净，没有发现对话垃圾」，并把「扫描了 N 个会话」当成结论——等于对没看过的对话下了结论。
+- 修法：`lib/client.js` 的空状态在 `report.unreadable` 非空时改为「没有找到可以清理的东西」，并补一句「有 N 个会话的日志读不出来、已整体跳过：这些对话里有没有残留，这次无法判断」，图标从对勾改为警告。
+- 验证：`test/harness.js` 新增 `emptyUnreadable`（items 为空 + `unreadable` 两个），断言不出现「很干净」、出现「2 个会话的日志读不出来」；把标题改回固定文案立刻 `FAIL emptyUnreadable`；原有 `empty` 断言不受影响。

@@ -58,6 +58,26 @@ check('the per-file reason survives the empty pass', !!(staleOut.failed && stale
 check('the file is still where it was', (await readFile(staleFile, 'utf8')) === payload)
 check('no empty batch is left behind', (await listBatches()).length === batchesBefore)
 
+// A crash between moving a file and recording it leaves a batch whose manifest
+// has no entries and no journal line. Restoring it would have to guess, and the
+// code deletes a batch it considers fully restored: that would lose the file.
+const orphanId = 'mw' + Date.now().toString(36).slice(-6) + '-' + Math.random().toString(36).slice(2, 8)
+const orphanDir = join(trashRoot(), orphanId)
+await mkdir(orphanDir, { recursive: true })
+await writeFile(join(orphanDir, 'manifest.json'), JSON.stringify({
+  id: orphanId, createdAt: Date.now(), kind: 'quarantine', note: '', plugin: 'dsh-sweeper', entries: [],
+}))
+await writeFile(join(orphanDir, '0001-lost.txt'), 'stranded bytes')
+const orphanListed = (await listBatches()).find((b) => b.id === orphanId)
+check('a batch with no entries still reports what it holds', !!orphanListed && orphanListed.count === 1 && orphanListed.bytes === 14,
+  JSON.stringify(orphanListed))
+check('and is marked stranded', !!orphanListed && orphanListed.stranded === true)
+let refused = null
+try { await restore(orphanId) } catch (err) { refused = err }
+check('restore refuses instead of deleting unrecorded files', !!refused && refused.status === 409, refused && refused.message)
+check('the stranded file is still there', (await readFile(join(orphanDir, '0001-lost.txt'), 'utf8')) === 'stranded bytes')
+check('purge can still discard it', !!(await purge(orphanId)) && !(await listBatches()).some((b) => b.id === orphanId))
+
 // restore vs purge on the same batch: exactly one may win.
 const again = await quarantine([item(fileA, payload.length)], { note: 'race' })
 const id = again.batch.id

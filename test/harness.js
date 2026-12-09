@@ -153,6 +153,14 @@ const cases = [
   // No rescan since the pass: the notice would be noise.
   ['deepNoRescan', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'done', finishedAt: Date.now() - 120000, baseline: report.scannedAt, scannedAt: report.scannedAt } },
     { expect: [/分析于 [^·]*\d{1,2}:\d{2}/, /^(?![\s\S]*之后在 [^·]*重新扫描过)/] }],
+  // A finished pass keeps its own header. The plan's page-2 counters describe a
+  // list that is not on screen yet, so they must not appear beside the pass rows
+  // (they used to be appended, reading as if this pass started at row 25).
+  ['deepDonePaged', {
+    status: 'ready', report, tab: 'deep',
+    deepJob: { ...deepJob, state: 'done', finishedAt: Date.now() - 10000, totals: { ...deepJob.totals, done: 3 } },
+    deepPlan: { ...deepPlan, before: 24, total: 31, more: 5, skipped: 9 },
+  }, { expect: [/本次分析/, /^(?![\s\S]*从第 25 段开始)/, /^(?![\s\S]*段无临时产物已跳过)/] }],
   ['deepErr2', { status: 'ready', report, tab: 'deep', deepPlan, deepErr: 'model is not configured' }],
   // A pass that stopped at job level: no rows explain it, so the reason has to
   // be on screen or the tab looks like a pass that simply found nothing.

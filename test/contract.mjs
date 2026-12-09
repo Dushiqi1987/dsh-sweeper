@@ -42,6 +42,12 @@ const fixtureTop = Object.keys(REPORT).concat(PUBLISHED)
 check('every report field the page reads exists in the fixture',
   missing(realTop, fixtureTop).length === 0, missing(realTop, fixtureTop).join(','))
 
+// The page compares the scan time a review was computed against with the
+// current one. The host only started sending `scannedAt` in 1.5.45; the older
+// capture has no such field, so the fixture is the only place to check it.
+check('the fixture report carries the scan time the page compares against',
+  typeof REPORT.scannedAt === 'number' && REPORT.scannedAt > 0, String(REPORT.scannedAt))
+
 const realItem = (real.items && real.items[0]) || {}
 const fixtureItem = (REPORT.items && REPORT.items[0]) || {}
 const missingItem = missing(onlyUsed(Object.keys(realItem), 'item'), Object.keys(fixtureItem))

@@ -67,7 +67,7 @@ const items = [
   mk(5, 'unsure', { kind: 'failed', failed: true, reasons: ['产生它的工具调用失败了，可能是半成品'], size: 640 }),
 ]
 const report = {
-  generatedAt: now - 60000, durationMs: 12649, weekDays: 7,
+  generatedAt: now - 60000, scannedAt: now - 60000, durationMs: 12649, weekDays: 7,
   trashRoot: 'C:\\Users\\x\\.dsh\\plugin-data\\dsh-sweeper\\trash',
   stats: { sessions: 46, events: 100464, toolCalls: 16400, errors: 420, openJobs: 6, artifacts: 578, candidates: 5, listed: 5, liveSessions: 15, unreadableSessions: 0 },
   protected: { recent: 66, live: 15, tracked: 0, gone: 71, unsafe: 2 },
@@ -135,6 +135,12 @@ const cases = [
   ['review', { status: 'ready', report, tab: 'review', review }],
   ['reviewSel', { status: 'ready', report, tab: 'review', review, extraSelected: new Set(['x3']) }],
   ['reviewErr', { status: 'ready', report, tab: 'review', reviewErr: 'model review failed: MissingSessionID' }],
+  // Verdicts are computed against one scan. After a rescan the page used to
+  // keep presenting them as current with no hint that the list had changed.
+  ['reviewStale', { status: 'ready', report, tab: 'review', review: { ...review, scannedAt: report.scannedAt - 3600000 } },
+    { expect: [/这份复核基于/, /重新扫描过/] }],
+  ['reviewFresh', { status: 'ready', report, tab: 'review', review: { ...review, scannedAt: report.scannedAt } },
+    { expect: [/^(?![\s\S]*这份复核基于)/] }],
   ['trash', { status: 'ready', report, tab: 'trash', trash }],
   ['dialog', { status: 'ready', report, dialog: { kind: 'delete', keys: [], count: 3, bytes: 167000, unsure: 1 } }],
   ['purge', { status: 'ready', report, tab: 'trash', trash, dialog: { kind: 'purge', batchId: 'mwm3flop-pekl0l', count: 3, bytes: 167000 } }],

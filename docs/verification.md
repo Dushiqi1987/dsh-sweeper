@@ -705,3 +705,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 修法：`lib/client.js` 在 `job.state === 'lost'` 时用 `rowStatus()` 把 `running`/`queued` 统一显示成「已中断」，不再声称仍在分析。
 - 验证：`test/harness.js` 的 `deepLost` 种子使用真实 job 行（`running`/`queued`），断言出现「已中断」且不出现「分析中…」「排队中」；把 `dead` 改成 `false` 立刻红。
 - 回放：`test/browser/server.mjs` 的 `LOST=1` 改为「第一次 `/deep/status` 返回带运行中行的 job，之后返回 `null`」，复现重载序列；`check.mjs` 在该模式下断言行变「已中断」，原先三项「已完成分析」的断言改为只在非 LOST 模式运行（那三项在 LOST 下必然误报，掩盖真实回归）。
+
+### 94. A finished pass borrowed the next page's counters
+
+- 现象：一次深度分析跑完后点「看下一批」，列表里的行还是上一次的结果，表头却多出「另有 5 段没有列出 · 从第 25 段开始」，读起来像这次分析是从第 25 段开始的。
+- 修法：`lib/client.js` 只在没有任务时渲染计划的分页计数（`job ? '' : …`），让行和标题描述同一个对象。
+- 验证：`test/harness.js` 新增 `deepDonePaged`（已完成的 job + 第 2 页 plan），断言出现「本次分析」、不出现「从第 25 段开始」「段无临时产物已跳过」；把 `job ? ''` 改成 `false ? ''` 立刻红。

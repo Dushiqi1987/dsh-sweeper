@@ -134,7 +134,12 @@ const cases = [
   ['error', { status: 'error', error: 'sessionPersistence service is not available' }],
   ['review', { status: 'ready', report, tab: 'review', review }],
   ['reviewSel', { status: 'ready', report, tab: 'review', review, extraSelected: new Set(['x3']) }],
-  ['reviewErr', { status: 'ready', report, tab: 'review', reviewErr: 'model review failed: MissingSessionID' }],
+  ['reviewErr', { status: 'ready', report, tab: 'review', reviewErr: 'model review failed: MissingSessionID' },
+    { expect: [/复核没有完成/, /^(?![\s\S]*上一次成功的复核结果)/] }],
+  // A failed re-review leaves the previous attempt's verdicts and moved-file
+  // stats on screen; the error card has to say those numbers are not from it.
+  ['reviewErrStale', { status: 'ready', report, tab: 'review', review, reviewErr: 'model review failed: 502 from the provider' },
+    { expect: [/复核没有完成/, /上一次成功的复核结果/, /这次尝试没有移动任何文件/] }],
   // Verdicts are computed against one scan. After a rescan the page used to
   // keep presenting them as current with no hint that the list had changed.
   ['reviewStale', { status: 'ready', report, tab: 'review', review: { ...review, scannedAt: report.scannedAt - 3600000 } },

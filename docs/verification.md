@@ -711,3 +711,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 现象：一次深度分析跑完后点「看下一批」，列表里的行还是上一次的结果，表头却多出「另有 5 段没有列出 · 从第 25 段开始」，读起来像这次分析是从第 25 段开始的。
 - 修法：`lib/client.js` 只在没有任务时渲染计划的分页计数（`job ? '' : …`），让行和标题描述同一个对象。
 - 验证：`test/harness.js` 新增 `deepDonePaged`（已完成的 job + 第 2 页 plan），断言出现「本次分析」、不出现「从第 25 段开始」「段无临时产物已跳过」；把 `job ? ''` 改成 `false ? ''` 立刻红。
+
+### 95. A failed re-review sat above the previous run's numbers
+
+- 现象：已经成功复核过一次后再点「再复核一次」，这次失败时错误卡只说「此时不会有任何文件被移动」，而下面仍是上一次的判定与「已移入回收站 N 项」。两组信息放在一起，像是这次失败也移动了文件，或者那些统计属于这次尝试。
+- 修法：`lib/client.js` 的错误卡在已有上一次结果时改说「这次尝试没有移动任何文件；下面显示的是上一次成功的复核结果。」
+- 验证：`test/harness.js` 新增 `reviewErrStale`（`review` + `reviewErr`），断言出现「上一次成功的复核结果」「这次尝试没有移动任何文件」；`reviewErr`（没有旧结果）断言不出现该句；把 `review ?` 改成 `false ?` 立刻 `FAIL reviewErrStale`。

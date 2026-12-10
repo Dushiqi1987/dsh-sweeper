@@ -742,3 +742,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 现象：深度清理的计划头部会写「N 个路径读不到」，但页面从不说明是哪几个。这些路径仍然在磁盘上、只是这次读不到（EACCES/EPERM），用户既无法判断影响，也无法自己去处理。
 - 修法：`lib/deep.js` 的 `candidatesOf()` 把被拒的路径留在非枚举的 `deniedKeys` 上，`planDeep()` 汇总为 `deniedList`（最多 12 条）；`lib/index.js` 的 plan 视图透出 `deniedList`；`lib/client.js` 在计划卡片下直接列出前几个路径，并注明「没有被计入上面的清单」。
 - 验证：`test/deep.mjs` 注入一个抛 `EACCES` 的 `stat`，断言 `deniedFiles === 1` 且 `deniedList` 含该路径；去掉 `deniedList` 立刻红。`test/harness.js` 新增 `deepDenied` 断言页面出现「没有权限」与路径文本。
+
+### 100. Model proposals moved files without asking
+
+- 现象：页面上其它批量删除（扫描结果「一键清理」、深度清理）都先弹确认框，唯独「模型建议 · 可选清理」里点「清理选中 N 项」会直接把文件移进回收站。这是页面上最不可预测的输入，却少了一道确认。
+- 修法：`lib/client.js` 新增 `askCleanExtra()`，把选中的 key 与合计体积放进 `dialog`（`kind:'extra'`），确认后走原来的 `cleanExtra()`；卡片里的两个按钮都改走这条路径。顺带把跳过原因写进 toast（原来只说「N 个跳过」，现在带上第一条原因）。
+- 验证：`test/browser/page.html` 新增 `mode=extra`（打开复核页 → 点「让模型复核」→ 勾两项 → 点「清理选中」），`test/browser/check.mjs` 断言出现「清理模型建议的文件？」；把 `onCleanExtra` 改回 `cleanExtra` 立刻红。回放服务加 `EXTRA=1` 以返回两条模型建议。

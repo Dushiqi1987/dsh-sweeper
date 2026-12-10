@@ -217,6 +217,22 @@ try {
   ok(ra.review - rb.review === 1, 'the stale review is attempted exactly once')
   ok(ra.report - rb.report >= 2, 'a stale review rescan the report instead of leaving a dead card')
 
+  // Model proposals are the least predictable input on the page; they must ask
+  // like every other bulk deletion instead of moving files on one click.
+  const extraServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: { ...process.env, PORT: String(PORT + 5), EXTRA: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let extraReady = false
+  extraServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) extraReady = true })
+  try {
+    for (let i = 0; i < 50 && !extraReady; i++) await wait(100)
+    if (!extraReady) throw new Error('extra replay server did not start')
+    const xd = await dumpDom(`http://127.0.0.1:${PORT + 5}/?mode=extra&stop=6000`)
+    const xt = xd.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/清理模型建议的文件/.test(xt), 'model proposals ask before moving files')
+  } finally { extraServer.kill() }
+
   // A restarted host forgets the job. The panel must say so instead of sitting
   // on "分析中…" with a frozen bar forever.
   const lostServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {

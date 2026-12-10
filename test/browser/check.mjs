@@ -291,6 +291,8 @@ try {
     ok(/删除前请逐条确认/.test(diskText), 'the dangerous section warns before anyone selects it')
     ok(/类型不明，删之前先确认/.test(diskText), 'a file the model has not described falls back to Chinese, not English')
     ok(/跳过的目录：D:\\gone（目录不存在）/.test(diskText), 'a skipped folder says why, in Chinese')
+    ok(/一次最多扫描 4 个目录，想加新的先移除一个/.test(diskText), 'the four-folder limit is stated, not silent')
+    ok(/E:\\extra（一次最多扫描 4 个目录，这个没有扫）/.test(diskText), 'a fifth folder is reported as skipped, not dropped')
   } finally {
     diskServer.kill()
   }

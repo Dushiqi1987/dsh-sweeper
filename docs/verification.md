@@ -755,7 +755,7 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 修法：`lib/client.js` 默认渲染全部建议，超过 40 条时给一个「收起，只看前 40 项 / 显示全部 N 项」的切换；不再有渲染不到的行。
 - 验证：`test/harness.js` 新增 `extraMany`（57 条建议），断言第 57 条 `m56.mjs` 出现在页面且出现「收起，只看前 40 项」；把渲染改回 `slice(0, 40)` 立刻红。
 
-### 102. Disk cleanup tab (v1.6)
+### 102. Disk cleanup tab (v1.7)
 
 - 新增 `lib/disk.js`（枚举、分档、模型说明、限流）、`/disk/roots|scan|status|review|cancel|delete` 六个路由、`DiskPanel` 与 `disk` 图标。
 - 只读：扫描只做 `readdir`/`lstat`；删除走 `quarantine()`，与其它清理共用同一个回收站与恢复流程。

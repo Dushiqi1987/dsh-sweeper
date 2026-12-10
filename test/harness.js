@@ -39,6 +39,12 @@ const swaps = [
   ['const [deepErr, setDeepErr] = useState(null)', `const [deepErr, setDeepErr] = useState(${seed('deepErr', 'null')})`],
   ['const [deepSel, setDeepSel] = useState(() => new Set())', `const [deepSel, setDeepSel] = useState(${seed('deepSelected', 'new Set()')})`],
   ['const [bgScan, setBgScan] = useState(null)', `const [bgScan, setBgScan] = useState(${seed('bgScan', 'null')})`],
+  ['const [disk, setDisk] = useState(null)', `const [disk, setDisk] = useState(${seed('disk', 'null')})`],
+  ['const [diskRoots, setDiskRoots] = useState([])', `const [diskRoots, setDiskRoots] = useState(${seed('diskRoots', '[]')})`],
+  ['const [diskErr, setDiskErr] = useState(null)', `const [diskErr, setDiskErr] = useState(${seed('diskErr', 'null')})`],
+  ['const [diskBusy, setDiskBusy] = useState(false)', `const [diskBusy, setDiskBusy] = useState(${seed('diskBusy', 'false')})`],
+  ['const [diskSel, setDiskSel] = useState(() => new Set())', `const [diskSel, setDiskSel] = useState(${seed('diskSelected', 'new Set()')})`],
+  ['const [diskAck, setDiskAck] = useState(false)', `const [diskAck, setDiskAck] = useState(${seed('diskAck', 'false')})`],
 ]
 for (const [a, b] of swaps) {
   if (!src.includes(a)) throw new Error('seed anchor missing: ' + a)
@@ -193,9 +199,35 @@ const cases = [
     { expect: [/没有权限/, /locked\.mjs/] }],
   // 57 suggestions do not fit on a card; the old fixed slice left 17 of them
   // unselectable, so they could never be cleaned from this page.
+  ['diskEmpty', { status: 'ready', report, tab: 'disk', diskRoots: ['C:\\Users\\me\\AppData\\Local\\Temp', 'C:\\Users\\me\\Downloads'] }],
   ['extraMany', { status: 'ready', report, tab: 'review', review: { ...review, extra: { ...review.extra, optional: Array.from({ length: 57 }, (_, i) => ({ key: 'many' + i, path: '/tmp/replay/.scratch/m' + i + '.mjs', size: 1000 + i, ageDays: 9 })) } } },
     { expect: [/m56\.mjs/, /收起，只看前 40 项/] }],
   ['deepSkip', { status: 'ready', report, tab: 'deep', deepPlan: { week: 7, concurrency: 4, totalEstTokens: 0, skipped: 9, sessions: [] } }],
+  ['diskScan', { status: 'ready', report, tab: 'disk', disk: {
+    token: 'tok', scannedAt: Date.now() - 5000, roots: [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }],
+    warnings: [], truncated: false, review: null, job: null,
+    tiers: { safe: { count: 2, bytes: 9000 }, moderate: { count: 1, bytes: 4000 }, danger: { count: 1, bytes: 20000 } },
+    rows: [
+      { key: 'k1', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\a.log', size: 5000, ageDays: 9, tier: 'safe', ruleTier: 'safe', note: '', reason: 'left in the system temp folder for over a day', dir: false, deletable: true, reviewed: false },
+      { key: 'k2', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\setup.tmp', size: 4000, ageDays: 3, tier: 'safe', ruleTier: 'safe', note: '安装程序的临时文件，可以删。', reason: 'temporary file', dir: false, deletable: true, reviewed: true },
+      { key: 'k3', path: 'C:\\Users\\me\\Downloads\\old.zip', size: 4000, ageDays: 90, tier: 'moderate', ruleTier: 'moderate', note: '', reason: 'archive: needed only if you still extract it', dir: false, deletable: true, reviewed: false },
+      { key: 'k4', path: 'C:\\Users\\me\\Downloads\\report.docx', size: 20000, ageDays: 40, tier: 'danger', ruleTier: 'danger', note: '可能是你改过的工作文档，删前确认。', reason: 'looks like user content', dir: false, deletable: true, reviewed: true },
+    ],
+  }, diskRoots: ['C:\\Users\\me\\AppData\\Local\\Temp'] }],
+  ['diskReviewing', { status: 'ready', report, tab: 'disk', disk: {
+    token: 'tok', scannedAt: Date.now() - 5000, roots: [], warnings: [], truncated: false,
+    review: null, tiers: { safe: { count: 1, bytes: 4000 }, moderate: { count: 0, bytes: 0 }, danger: { count: 0, bytes: 0 } },
+    rows: [{ key: 'k1', path: 'C:\\t\\a.log', size: 4000, ageDays: 9, tier: 'safe', ruleTier: 'safe', note: '', reason: 'temp', dir: false, deletable: true, reviewed: false }],
+    job: { id: 'd1', state: 'running', total: 60, done: 30, changed: 12, failed: 0, ms: 4000, usage: {}, errors: [] },
+  }, diskRoots: ['C:\\t'] }],
+  ['diskDialog', { status: 'ready', report, tab: 'disk', dialog: { kind: 'disk', keys: ['k1', 'k4'], count: 2, bytes: 25000, danger: 1 }, diskSelected: new Set(['k1', 'k4']), disk: {
+    token: 'tok', scannedAt: Date.now() - 5000, roots: [], warnings: [], truncated: false, review: null, job: null,
+    tiers: { safe: { count: 1, bytes: 5000 }, moderate: { count: 0, bytes: 0 }, danger: { count: 1, bytes: 20000 } },
+    rows: [
+      { key: 'k1', path: 'C:\\t\\a.log', size: 5000, ageDays: 9, tier: 'safe', ruleTier: 'safe', note: '', reason: 'temp', dir: false, deletable: true, reviewed: false },
+      { key: 'k4', path: 'C:\\Users\\me\\Downloads\\report.docx', size: 20000, ageDays: 40, tier: 'danger', ruleTier: 'danger', note: '文档', reason: 'user content', dir: false, deletable: true, reviewed: true },
+    ],
+  } }],
   ['deepSkip2', { status: 'ready', report, tab: 'deep', deepPlan: { ...deepPlan, skipped: 9 } }],
   ['deepEmptyPage', {
     status: 'ready', report, tab: 'deep',

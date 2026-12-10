@@ -1,0 +1,119 @@
+/**
+ * Offline test for local disk cleanup: rule tiers, the one-step clamp, the
+ * reply parser, and the walk (limits, skips, protected roots).
+ *
+ *   node test/disk.mjs
+ */
+
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const {
+  classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots,
+} = await import('../lib/disk.js')
+
+const fails = []
+const check = (name, ok, detail) => {
+  if (ok) console.log('  ✓ ' + name)
+  else { console.log('  ✗ ' + name + (detail ? '  [' + detail + ']' : '')); fails.push(name) }
+}
+
+// ── rules ──────────────────────────────────────────────────────────────────
+{
+  const day = 24 * 60 * 60 * 1000
+  const now = Date.now()
+  const old = now - 3 * day
+  const temp = join(tmpdir(), 'sweeper-disk-fixture.tmp')
+  check('a .log file is safe', classify('C:\\x\\y\\app.log', { size: 9000, mtime: old }, now).tier === 'safe')
+  check('a .tmp file is safe', classify('C:\\x\\y\\a.tmp', { size: 9000, mtime: now }, now).tier === 'safe')
+  check('thumbnails are safe', classify('C:\\x\\Thumbs.db', { size: 9000, mtime: old }, now).tier === 'safe')
+  check('a zip is moderate', classify('C:\\x\\y\\backup.zip', { size: 9000, mtime: old }, now).tier === 'moderate')
+  check('a document is danger', classify('C:\\x\\y\\report.docx', { size: 9000, mtime: old }, now).tier === 'danger')
+  check('a photo is danger', classify('C:\\x\\y\\IMG_0001.jpg', { size: 9000, mtime: old }, now).tier === 'danger')
+  check('a cache folder is safe', classify('C:\\x\\__pycache__', { dir: true }, now).tier === 'safe')
+  check('node_modules is moderate', classify('C:\\x\\node_modules', { dir: true }, now).tier === 'moderate')
+  check('a fresh temp file is not safe yet', classify(join(temp, 'new.bin'), { size: 9000, mtime: now }, now).tier === 'moderate')
+  check('an empty root list has defaults', defaultRoots().length >= 1)
+}
+
+// ── clamp: a model may move one step, never danger→safe directly ──────────
+{
+  check('safe→danger stops at moderate', clampTier('safe', 'danger') === 'moderate')
+  check('danger→safe stops at moderate', clampTier('danger', 'safe') === 'moderate')
+  check('danger stays danger', clampTier('danger', 'danger') === 'danger')
+  check('moderate→safe is allowed', clampTier('moderate', 'safe') === 'safe')
+  check('an unknown letter keeps the rule tier', clampTier('moderate', 'X') === 'moderate')
+}
+
+// ── reply parsing ──────────────────────────────────────────────────────────
+{
+  const text = [
+    '#1 S 临时日志，可以删。',
+    '#2:M 旧安装包，用过就可以删',
+    '3 d 照片，可能是你要留的',
+    '#4 Q 看不懂的字母',
+    '#5 S ',
+    '#2 S 重复编号应被忽略',
+  ].join('\n')
+  const parsed = parseDiskReply(text)
+  check('four valid lines parsed (duplicates kept for the first-wins rule)', parsed.length === 4, JSON.stringify(parsed))
+  check('an empty note is dropped', !parsed.some((p) => p.index === 5))
+  const rows = [
+    { tier: 'moderate' }, { tier: 'moderate' }, { tier: 'danger' },
+  ]
+  const applied = applyNotes(rows, parsed, 0)
+  check('a same-letter answer keeps the tier', applied.rows[1].tier === 'moderate' && applied.rows[2].tier === 'danger')
+  check('a safe answer on moderate makes it safe', applied.rows[0].tier === 'safe')
+  check('notes are kept', applied.rows[0].note === '临时日志，可以删。')
+  check('every answered row is marked reviewed', rows.length === applied.rows.length && applied.changed === 3)
+  const bad = applyNotes(rows, [{ index: 99, letter: 'S', note: 'x' }], 0)
+  check('an out-of-range number is ignored', bad.changed === 0)
+}
+
+// ── prompt ─────────────────────────────────────────────────────────────────
+{
+  const prompt = buildPrompt([{ path: 'C:\\a\\b.log', size: 2048, mtime: Date.now() }], 30)
+  check('prompt numbers from the batch offset', prompt.includes('#31 C:\\a\\b.log'))
+  check('prompt explains the three letters', prompt.includes('S = safe') && prompt.includes('D = danger'))
+}
+
+// ── the walk ───────────────────────────────────────────────────────────────
+{
+  const root = await mkdtemp(join(tmpdir(), 'sweeper-disk-'))
+  const deep = join(root, 'a', 'b', 'c', 'd', 'e')
+  await mkdir(deep, { recursive: true })
+  await mkdir(join(root, 'node_modules'), { recursive: true })
+  await writeFile(join(root, 'big.log'), Buffer.alloc(5000))
+  await writeFile(join(root, 'tiny.txt'), 'x')
+  await writeFile(join(root, 'photo.jpg'), Buffer.alloc(6000))
+  await writeFile(join(deep, 'buried.log'), Buffer.alloc(5000))
+  try { await symlink(join(root, 'photo.jpg'), join(root, 'link.jpg')) } catch { /* windows may refuse */ }
+
+  const out = await scanRoots([root], { maxEntries: 50 })
+  const names = out.rows.map((r) => r.path.replace(/\\/g, '/'))
+  check('finds the big temp file', names.some((n) => n.endsWith('/big.log')))
+  check('skips files under the minimum size', !names.some((n) => n.endsWith('/tiny.txt')))
+  check('records the photo as danger', out.rows.find((r) => r.path.endsWith('photo.jpg'))?.tier === 'danger')
+  check('does not follow the symlink', !names.some((n) => n.endsWith('/link.jpg')))
+  check('stops before depth 5', !names.some((n) => n.endsWith('/buried.log')))
+  check('records node_modules as a folder', out.rows.some((r) => r.dir && r.path.endsWith('node_modules')))
+  check('counts add up', tierCounts(out.rows).safe.count + tierCounts(out.rows).moderate.count + tierCounts(out.rows).danger.count === out.rows.length)
+
+  const capped = await scanRoots([root], { maxEntries: 1 })
+  check('respects maxEntries', capped.rows.length === 1 && capped.truncated === true)
+
+  const guarded = await scanRoots([join(root, 'nope'), 'C:\\Windows', join(process.env.USERPROFILE || tmpdir(), '.dsh')], {})
+  check('missing folders are reported, not fatal', guarded.warnings.some((w) => w.includes('not found')))
+  check('windows folder is refused', guarded.warnings.some((w) => w.includes('system folder')))
+  check('dsh folder is refused', guarded.warnings.some((w) => w.includes('belongs to DSH')))
+  check('refused roots produce no rows', guarded.rows.length === 0)
+  await rm(root, { recursive: true, force: true })
+}
+
+if (fails.length) {
+  console.error('\n' + fails.length + ' disk assertion(s) failed: ' + fails.join(', '))
+  process.exitCode = 1
+} else {
+  console.log('\ndisk OK')
+}

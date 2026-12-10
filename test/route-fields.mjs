@@ -33,6 +33,11 @@ const reviewRoute = between(index, "route(BASE + '/review'", "route(BASE + '/dee
 const reviewPayload = reviewRoute.slice(reviewRoute.lastIndexOf('sendJSON(res, 200, {'))
 const planView = between(index, 'const planView = (plan) => ({', 'const deepView = (job) => ({')
 const deepView = between(index, 'const deepView = (job) => ({', 'const publish = (report) => {')
+// The disk tab reads the same field names off its own view builders; a field is
+// covered when either view sends it.
+const diskView = between(index, 'const diskView = () => ({', "route(BASE + '/disk/roots'")
+const diskJobView = between(index, 'const diskJobView = (job) => ({', "route(BASE + '/disk/roots'")
+const diskReviewRoute = between(index, "route(BASE + '/disk/review'", "route(BASE + '/disk/cancel'")
 const publish = between(index, 'const publish = (report) => {', '\n  const ')
 const scanReport = between(scan, '  return {\n    generatedAt', '\n  }\n}')
 const listBatches = between(trash, 'export async function listBatches() {', '\nexport ')
@@ -55,9 +60,9 @@ const check = (label, list, source) => {
   if (missing.length) fails.push('the ' + label + ' never sends: ' + missing.join(', '))
 }
 
-check('review response', fields(client, 'review'), reviewPayload)
+check('review response', fields(client, 'review'), reviewPayload + diskView + diskReviewRoute)
 check('deep plan view', planFields, planView)
-check('deep job view', jobFields, deepView)
+check('deep job view', jobFields, deepView + diskJobView)
 check('report view', reportFields, reportSources)
 check('quarantine batch', batchFields, listBatches)
 check('trash response', trashFields, trashPayload)

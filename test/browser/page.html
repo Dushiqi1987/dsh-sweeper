@@ -190,6 +190,31 @@
       return
     }
 
+    // The model's suggestions used to be moved on a single click while every
+    // other bulk delete asked first. Tick two and press the button: a dialog
+    // must appear, not a deletion.
+    if (mode === 'extra') {
+      const tab = await waitFor(() => byText('模型复核'))
+      if (!tab) { document.title = 'extra=no-tab'; return }
+      tab.click(); await tick(600)
+      const run = await waitFor(() => byText('让模型复核'))
+      if (run) { run.click(); await waitFor(() => byText('可选清理'), 6000) }
+      await tick(400)
+      const boxes = [...document.querySelectorAll('[aria-label^="选择 "]')]
+      if (boxes.length < 2) { document.title = 'extra=no-boxes'; return }
+      boxes[0].click(); boxes[1].click()
+      await tick(200)
+      const go = await waitFor(() => byText('清理选中'))
+      if (!go) { document.title = 'extra=no-button'; return }
+      go.click()
+      await tick(400)
+      const dlg = byText('清理模型建议的文件？')
+      document.title = dlg ? 'extra=dialog' : 'extra=no-dialog'
+      window.__step = document.title
+      while (Date.now() < deadline) await tick(150)
+      return
+    }
+
     const tab = await waitFor(() => byText('深度清理'))
     if (tab) { tab.click(); window.__step = 'opened deep tab' } else { window.__step = 'deep tab missing'; return }
     await tick(500)

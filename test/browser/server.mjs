@@ -280,7 +280,13 @@ const server = http.createServer(async (req, res) => {
       asks: REPORT.items.filter(i => i.tier === 'unsure').slice(0, 1)
         .map(i => ({ key: i.key, path: i.path, tier: i.tier, size: i.size, question: 'harness: still needed?' })),
       kept: [], unknown: [], failed: [], moved: 0, movedBytes: 0,
-      extra: { sweep: [], optional: [], rejected: [], hints: 80, moved: 0, movedBytes: 0 },
+      extra: {
+        sweep: [], rejected: [], hints: 80, moved: 0, movedBytes: 0,
+        optional: process.env.EXTRA === '1' ? [
+          { key: 'hint:a', path: '/tmp/replay/.scratch/a.mjs', size: 1200, ageDays: 9, bucket: 'optional' },
+          { key: 'hint:b', path: '/tmp/replay/.scratch/b.mjs', size: 900, ageDays: 11, bucket: 'optional' },
+        ] : [],
+      },
     })
   }
 

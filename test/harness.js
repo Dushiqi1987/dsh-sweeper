@@ -191,6 +191,10 @@ const cases = [
   // say which paths this pass could not look at.
   ['deepDenied', { status: 'ready', report, tab: 'deep', deepPlan: { ...deepPlan, deniedFiles: 2, deniedList: ['Notes/.scratch/locked.mjs', 'Notes/.scratch/locked2.mjs'] } },
     { expect: [/没有权限/, /locked\.mjs/] }],
+  // 57 suggestions do not fit on a card; the old fixed slice left 17 of them
+  // unselectable, so they could never be cleaned from this page.
+  ['extraMany', { status: 'ready', report, tab: 'review', review: { ...review, extra: { ...review.extra, optional: Array.from({ length: 57 }, (_, i) => ({ key: 'many' + i, path: '/tmp/replay/.scratch/m' + i + '.mjs', size: 1000 + i, ageDays: 9 })) } } },
+    { expect: [/m56\.mjs/, /收起，只看前 40 项/] }],
   ['deepSkip', { status: 'ready', report, tab: 'deep', deepPlan: { week: 7, concurrency: 4, totalEstTokens: 0, skipped: 9, sessions: [] } }],
   ['deepSkip2', { status: 'ready', report, tab: 'deep', deepPlan: { ...deepPlan, skipped: 9 } }],
   ['deepEmptyPage', {

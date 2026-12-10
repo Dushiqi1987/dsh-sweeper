@@ -748,3 +748,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 现象：页面上其它批量删除（扫描结果「一键清理」、深度清理）都先弹确认框，唯独「模型建议 · 可选清理」里点「清理选中 N 项」会直接把文件移进回收站。这是页面上最不可预测的输入，却少了一道确认。
 - 修法：`lib/client.js` 新增 `askCleanExtra()`，把选中的 key 与合计体积放进 `dialog`（`kind:'extra'`），确认后走原来的 `cleanExtra()`；卡片里的两个按钮都改走这条路径。顺带把跳过原因写进 toast（原来只说「N 个跳过」，现在带上第一条原因）。
 - 验证：`test/browser/page.html` 新增 `mode=extra`（打开复核页 → 点「让模型复核」→ 勾两项 → 点「清理选中」），`test/browser/check.mjs` 断言出现「清理模型建议的文件？」；把 `onCleanExtra` 改回 `cleanExtra` 立刻红。回放服务加 `EXTRA=1` 以返回两条模型建议。
+
+### 101. Model suggestions past the 40th could never be cleaned
+
+- 现象：「模型建议 · 可选清理」固定只渲染前 40 条，其余只写一句「只显示前 40 项」。模型一次提议 57 条时，后 17 条在页面上不存在，既看不到也选不中——它们在插件里永远清不掉，除非重新跑一次模型。
+- 修法：`lib/client.js` 默认渲染全部建议，超过 40 条时给一个「收起，只看前 40 项 / 显示全部 N 项」的切换；不再有渲染不到的行。
+- 验证：`test/harness.js` 新增 `extraMany`（57 条建议），断言第 57 条 `m56.mjs` 出现在页面且出现「收起，只看前 40 项」；把渲染改回 `slice(0, 40)` 立刻红。

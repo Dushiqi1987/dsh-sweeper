@@ -11,6 +11,7 @@ import { join } from 'node:path'
 
 const {
   classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots, splitRoots,
+  askBatch, reviewRows,
 } = await import('../lib/disk.js')
 
 const fails = []
@@ -111,6 +112,91 @@ const check = (name, ok, detail) => {
   const split = splitRoots(['C:/a', 'C:/b', 'C:/c', 'C:/d', 'C:/e'])
   check('a scan takes four folders and names the rest', split.take.length === 4 && split.extra.length === 1 && /e$/.test(split.extra[0]))
   await rm(root, { recursive: true, force: true })
+}
+
+// Node 14 in CI has no global AbortController; the review path only needs
+// abort + one listener.
+if (typeof AbortController !== 'function') {
+  globalThis.AbortController = class {
+    constructor() {
+      const listeners = []
+      this.signal = {
+        aborted: false,
+        addEventListener(_, fn) { listeners.push(fn) },
+        removeEventListener(_, fn) { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1) },
+      }
+      this.abort = () => {
+        if (this.signal.aborted) return
+        this.signal.aborted = true
+        for (const fn of listeners.slice()) fn()
+      }
+    }
+  }
+}
+
+// Stopping a review on purpose must not look like a batch that failed.
+{
+  const hangCtx = {
+    get(name) {
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'fake' }) }
+      if (name !== 'llm') return null
+      return {
+        async prepareCall() {
+          return {
+            config: {},
+            async *stream(opts) {
+              await new Promise((resolve) => {
+                if (opts.signal.aborted) resolve()
+                else opts.signal.addEventListener('abort', resolve, { once: true })
+              })
+              throw new Error('aborted')
+            },
+          }
+        },
+      }
+    },
+  }
+  const tomorrow = Date.now() - 86400000
+  const rows = [1, 2, 3].map((i) => ({ path: 'C:/x/f' + i + '.tmp', size: 9000, mtime: tomorrow, tier: 'safe', ruleTier: 'safe' }))
+  const stop = new AbortController()
+  const review = await (async () => {
+    setTimeout(() => stop.abort(), 30)
+    return reviewRows(hangCtx, rows, { concurrency: 1, signal: stop.signal })
+  })()
+  check('stopping a review is not counted as a failed batch', review.failed === 0 && review.errors.length === 0, JSON.stringify(review.errors))
+  let cancelMsg = ''
+  const stop2 = new AbortController()
+  setTimeout(() => stop2.abort(), 30)
+  try { await askBatch(hangCtx, rows.slice(0, 1), 0, { signal: stop2.signal }) } catch (err) { cancelMsg = String(err && err.message) }
+  check('a stopped call says cancelled, not timed out', /cancel/i.test(cancelMsg) && !/timed out/i.test(cancelMsg), cancelMsg)
+  const quietCtx = {
+    get(name) {
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'fake' }) }
+      if (name !== 'llm') return null
+      return {
+        async prepareCall() {
+          return {
+            config: {},
+            async *stream(opts) {
+              await new Promise((resolve) => {
+                if (opts.signal.aborted) resolve()
+                else opts.signal.addEventListener('abort', resolve, { once: true })
+              })
+            },
+          }
+        },
+      }
+    },
+  }
+  const stop3 = new AbortController()
+  let batchesSeen = 0
+  const quiet = await (async () => {
+    setTimeout(() => stop3.abort(), 30)
+    return reviewRows(quietCtx, rows, { concurrency: 1, signal: stop3.signal, onBatch: () => { batchesSeen += 1 } })
+  })()
+  check('a stream that ends on stop reports no batch and leaves rows unreviewed',
+    quiet.failed === 0 && batchesSeen === 0 && quiet.rows.every((r) => !r.reviewed),
+    'batches=' + batchesSeen + ' reviewed=' + JSON.stringify(quiet.rows.map((r) => r.reviewed)))
 }
 
 if (fails.length) {

@@ -148,9 +148,9 @@ let DISK_REVIEWING = process.env.DISK_REVIEWING === '1'
 const diskView = () => ({
   token: 'disk-replay-token',
   scannedAt: Date.now() - 120000,
-  roots: [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 'C:\\Users\\me\\Downloads' }],
+  roots: [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 'C:\\Users\\me\\Downloads' }, { path: 'C:\\Users\\me\\Desktop\\old-project' }, { path: 'D:\\archive' }],
   rows: DISK_ROWS,
-  warnings: [{ path: 'D:\\gone', reason: 'not found' }],
+  warnings: [{ path: 'D:\\gone', reason: 'not found' }, { path: 'E:\\extra', reason: 'only the first four folders are scanned' }],
   tiers: DISK_TIERS,
   truncated: false,
   review: { state: 'done', ms: 8200, total: 5, reviewed: 5, changed: 3, failed: 0, usage: { inputTokens: 2100, outputTokens: 480, totalTokens: 2580 } },

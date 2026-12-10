@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const {
-  classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots,
+  classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots, splitRoots,
 } = await import('../lib/disk.js')
 
 const fails = []
@@ -108,6 +108,8 @@ const check = (name, ok, detail) => {
   check('windows folder is refused', guarded.warnings.some((w) => /system folder/.test(w.reason)))
   check('dsh folder is refused', guarded.warnings.some((w) => /belongs to DSH/.test(w.reason)))
   check('refused roots produce no rows', guarded.rows.length === 0)
+  const split = splitRoots(['C:/a', 'C:/b', 'C:/c', 'C:/d', 'C:/e'])
+  check('a scan takes four folders and names the rest', split.take.length === 4 && split.extra.length === 1 && /e$/.test(split.extra[0]))
   await rm(root, { recursive: true, force: true })
 }
 

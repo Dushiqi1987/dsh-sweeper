@@ -768,3 +768,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 现象（v1.7.0 发布后自查）：磁盘页每一行在模型还没给说明时显示的是规则里的英文原句，例如 `unknown type, ask before removing`；「跳过的目录」一行更直接，`D:\gone: not found`、`C:\Windows: a Windows system folder` 整段英文混在中文页面里。磁盘模块是唯一没进 `test/messages.mjs` 契约的模块，所以这套文案漂移没人拦。
 - 修法：`lib/disk.js` 的 `warnings` 改成 `{ path, reason }`，不再在服务端拼字符串；`lib/client.js` 的行内说明与「跳过的目录」统一走 `humanReason()`，并给 15 条磁盘文案补了中文映射（缓存目录、项目依赖、压缩包、旧安装包、大文件、类型不明、整盘根目录、DSH 目录、系统目录、目录不存在等）；`test/messages.mjs` 的扫描文件列表加入 `disk`。
 - 验证：把 `unknown type, ask before removing` 的映射删掉，`test/messages.mjs` 立刻报 `unmapped`，浏览器断言 `a file the model has not described falls back to Chinese, not English` 也立刻红；恢复后 83/83 映射、浏览器四条磁盘断言全过。回放页新增一行没被模型说明的 `blob.bin` 与一个不存在的目录 `D:\gone`。
+
+### 104. A fifth folder was dropped without a word
+
+- 现象（v1.7.1 发布后自查）：磁盘页可以点「添加」加任意多个目录，但 `/disk/scan` 写的是 `body.roots.map(String).slice(0, 4)`——第 5 个目录从来没被扫过，页面也不说，结果显示得像全都看过了。它违反的是这个插件最基本的约定：允许的范围内做了什么、没做什么，页面上都要看得见。
+- 修法：`lib/disk.js` 导出 `MAX_ROOTS = 4` 与 `splitRoots(roots) → { take, extra }`；`/disk/scan` 不再静默切片，多出来的目录以 `{ path, reason: 'only the first four folders are scanned' }` 进 `warnings`，页面在「跳过的目录」里逐条写明。客户端列表满 4 个时「添加」按钮禁用并提示「一次最多扫描 4 个目录，想加新的先移除一个。」
+- 验证：`test/disk.mjs` 新增 `splitRoots` 断言（5 个进 → 4 个扫、1 个报出）；回放页 roots 改为 4 个、warnings 加 `E:\extra`，`test/browser/check.mjs` 两条新断言（上限提示、「E:\extra（一次最多扫描 4 个目录，这个没有扫）」）。反向：把回放页的那条 warning 删掉，第五条断言立刻红；恢复后全过。

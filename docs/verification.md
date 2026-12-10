@@ -774,3 +774,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 现象（v1.7.1 发布后自查）：磁盘页可以点「添加」加任意多个目录，但 `/disk/scan` 写的是 `body.roots.map(String).slice(0, 4)`——第 5 个目录从来没被扫过，页面也不说，结果显示得像全都看过了。它违反的是这个插件最基本的约定：允许的范围内做了什么、没做什么，页面上都要看得见。
 - 修法：`lib/disk.js` 导出 `MAX_ROOTS = 4` 与 `splitRoots(roots) → { take, extra }`；`/disk/scan` 不再静默切片，多出来的目录以 `{ path, reason: 'only the first four folders are scanned' }` 进 `warnings`，页面在「跳过的目录」里逐条写明。客户端列表满 4 个时「添加」按钮禁用并提示「一次最多扫描 4 个目录，想加新的先移除一个。」
 - 验证：`test/disk.mjs` 新增 `splitRoots` 断言（5 个进 → 4 个扫、1 个报出）；回放页 roots 改为 4 个、warnings 加 `E:\extra`，`test/browser/check.mjs` 两条新断言（上限提示、「E:\extra（一次最多扫描 4 个目录，这个没有扫）」）。反向：把回放页的那条 warning 删掉，第五条断言立刻红；恢复后全过。
+
+### 105. Stopping a disk review claimed batches were lost
+
+- 现象（v1.7.3 发布后自查）：在磁盘页点「停止」，进行中的那批被记成失败，页面随后出现「N 批没有拿到回答，这些条仍按规则分档」，存下来的原因写的是 `model call timed out after 120s`——用户主动停止被说成超时和失败，两句话都不真。
+- 根因：`lib/disk.js` 的 `askBatch` 把所有 abort 都当成自己的超时；`reviewRows` 把任何异常都算进 `failed`，从不看 `opts.signal`。
+- 修法：`askBatch` 区分「外部要求停止」（`model call cancelled`）与自身 120 秒超时；`reviewRows` 在 signal 已 abort 时直接收工，不计数、不记错误；宿主 abort 时若把流安静结束，这一批也不算已完成（不 `applyNotes`、不触发 `onBatch`），避免把没拿到说明的行标成 reviewed。
+- 验证：`test/disk.mjs` 新增三条断言（停止不计失败、停止报 cancelled 而不是 timed out、安静结束的流不产生批也不标记 reviewed）；反向：删掉 `reviewRows` 里两处 guard 各让一条断言变红。Node 14 没有全局 `AbortController`，测试内自带最小 polyfill，宿主里仍是真实实现。

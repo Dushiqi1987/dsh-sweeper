@@ -762,3 +762,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 安全：`realpath` 校验、拒绝盘符根/`.dsh`/`~/.agents`/Windows 系统目录、跳过链接、模型最多挪一档、危险档需二次勾选、删除前重验大小与 mtime。
 - 验证：`test/disk.mjs` 30 条断言（规则、clamp、解析、遍历上限、链接、保护根）；`test/browser/check.mjs` 4 条浏览器断言（三档并排、每行说明、危险档说明、危险提示语）；`test/harness.js` 有 `diskEmpty/diskScan/diskReviewing/diskDialog` 四个种子；`messages`、`contract`、`route-fields` 全部覆盖新文案与字段。
 - 反向：把 `clampTier` 的「最多挪一档」去掉，`test/disk.mjs` 的 clamp 断言立即红；把 `disk.js` 的 `reviewed` 说明去掉，浏览器检查的「每行说明」立刻红。
+
+### 103. Disk rows fell back to English, and so did skipped folders
+
+- 现象（v1.7.0 发布后自查）：磁盘页每一行在模型还没给说明时显示的是规则里的英文原句，例如 `unknown type, ask before removing`；「跳过的目录」一行更直接，`D:\gone: not found`、`C:\Windows: a Windows system folder` 整段英文混在中文页面里。磁盘模块是唯一没进 `test/messages.mjs` 契约的模块，所以这套文案漂移没人拦。
+- 修法：`lib/disk.js` 的 `warnings` 改成 `{ path, reason }`，不再在服务端拼字符串；`lib/client.js` 的行内说明与「跳过的目录」统一走 `humanReason()`，并给 15 条磁盘文案补了中文映射（缓存目录、项目依赖、压缩包、旧安装包、大文件、类型不明、整盘根目录、DSH 目录、系统目录、目录不存在等）；`test/messages.mjs` 的扫描文件列表加入 `disk`。
+- 验证：把 `unknown type, ask before removing` 的映射删掉，`test/messages.mjs` 立刻报 `unmapped`，浏览器断言 `a file the model has not described falls back to Chinese, not English` 也立刻红；恢复后 83/83 映射、浏览器四条磁盘断言全过。回放页新增一行没被模型说明的 `blob.bin` 与一个不存在的目录 `D:\gone`。

@@ -104,9 +104,9 @@ const check = (name, ok, detail) => {
   check('respects maxEntries', capped.rows.length === 1 && capped.truncated === true)
 
   const guarded = await scanRoots([join(root, 'nope'), 'C:\\Windows', join(process.env.USERPROFILE || tmpdir(), '.dsh')], {})
-  check('missing folders are reported, not fatal', guarded.warnings.some((w) => w.includes('not found')))
-  check('windows folder is refused', guarded.warnings.some((w) => w.includes('system folder')))
-  check('dsh folder is refused', guarded.warnings.some((w) => w.includes('belongs to DSH')))
+  check('missing folders are reported, not fatal', guarded.warnings.some((w) => w.reason === 'not found'))
+  check('windows folder is refused', guarded.warnings.some((w) => /system folder/.test(w.reason)))
+  check('dsh folder is refused', guarded.warnings.some((w) => /belongs to DSH/.test(w.reason)))
   check('refused roots produce no rows', guarded.rows.length === 0)
   await rm(root, { recursive: true, force: true })
 }

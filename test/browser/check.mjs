@@ -289,6 +289,8 @@ try {
     ok(/上一次安装留下的临时包/.test(diskText), "each file carries the model's own sentence")
     ok(/看起来是签过的合同/.test(diskText), 'a file the model calls dangerous still says why')
     ok(/删除前请逐条确认/.test(diskText), 'the dangerous section warns before anyone selects it')
+    ok(/类型不明，删之前先确认/.test(diskText), 'a file the model has not described falls back to Chinese, not English')
+    ok(/跳过的目录：D:\\gone（目录不存在）/.test(diskText), 'a skipped folder says why, in Chinese')
   } finally {
     diskServer.kill()
   }

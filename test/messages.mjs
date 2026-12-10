@@ -31,7 +31,7 @@ function reasonsTable(src) {
 const reasons = reasonsTable(read('../lib/client.js'))
 
 const messages = new Set()
-for (const f of ['index', 'trash', 'scan', 'deep', 'review']) {
+for (const f of ['index', 'trash', 'scan', 'deep', 'review', 'disk']) {
   const src = read('../lib/' + f + '.js')
   for (const m of src.matchAll(/fail\(\s*\d+\s*,\s*'([^']+)'/g)) messages.add(m[1])
   // Any constructed Error counts, not just `throw new Error('…')`: the errors that

@@ -736,3 +736,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 现象：一次扫描里如果有会话日志读不出来（被别的进程占着、文件损坏），这些会话会被整体跳过，原本能一键清理的条目也会降级；但当最终没有条目时，页面仍显示「很干净，没有发现对话垃圾」，并把「扫描了 N 个会话」当成结论——等于对没看过的对话下了结论。
 - 修法：`lib/client.js` 的空状态在 `report.unreadable` 非空时改为「没有找到可以清理的东西」，并补一句「有 N 个会话的日志读不出来、已整体跳过：这些对话里有没有残留，这次无法判断」，图标从对勾改为警告。
 - 验证：`test/harness.js` 新增 `emptyUnreadable`（items 为空 + `unreadable` 两个），断言不出现「很干净」、出现「2 个会话的日志读不出来」；把标题改回固定文案立刻 `FAIL emptyUnreadable`；原有 `empty` 断言不受影响。
+
+### 99. "N 个路径读不到" with no way to see which
+
+- 现象：深度清理的计划头部会写「N 个路径读不到」，但页面从不说明是哪几个。这些路径仍然在磁盘上、只是这次读不到（EACCES/EPERM），用户既无法判断影响，也无法自己去处理。
+- 修法：`lib/deep.js` 的 `candidatesOf()` 把被拒的路径留在非枚举的 `deniedKeys` 上，`planDeep()` 汇总为 `deniedList`（最多 12 条）；`lib/index.js` 的 plan 视图透出 `deniedList`；`lib/client.js` 在计划卡片下直接列出前几个路径，并注明「没有被计入上面的清单」。
+- 验证：`test/deep.mjs` 注入一个抛 `EACCES` 的 `stat`，断言 `deniedFiles === 1` 且 `deniedList` 含该路径；去掉 `deniedList` 立刻红。`test/harness.js` 新增 `deepDenied` 断言页面出现「没有权限」与路径文本。

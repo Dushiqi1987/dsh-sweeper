@@ -182,6 +182,27 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
   check('a candidate-less conversation is planned when tools are available', plan.sessions.length === 1, 'sessions=' + plan.sessions.length)
   const planNoTools = await planDeep(fake, { week: 7, now: Date.now(), agent: false })
   check('without tools a candidate-less conversation is still skipped', planNoTools.sessions.length === 0, 'sessions=' + planNoTools.sessions.length)
+
+  // A path the file system refuses (EACCES/EPERM) is not "gone": it is still on
+  // disk and this pass cannot judge it. The plan must name it, not just count it.
+  // Built from os.tmpdir() so the scratch rule matches on every platform.
+  const deniedRoot = fsPath.join(os.tmpdir(), '.scratch', 'locked.mjs')
+  const deniedFake = {
+    get: (name) => (name === 'sessions' ? { list: () => [] } : name === 'sessionPersistence' ? {
+      list: async () => [{ header: { id: 'session-locked' } }],
+      open: async (id) => ({
+        read: async (off, len) => (off ? { events: [] } : { events: [
+          { type: 'session', id, createdAt: old, cwd: os.tmpdir() },
+          { type: 'tool/call', time: old, data: { name: 'write', callId: 'c9', arguments: JSON.stringify({ file_path: deniedRoot }) } },
+        ] }),
+      }),
+    } : undefined),
+  }
+  const deniedStat = () => { const err = new Error('EACCES: permission denied'); err.code = 'EACCES'; throw err }
+  const deniedPlan = await planDeep(deniedFake, { week: 7, now: Date.now(), stat: deniedStat })
+  check('a refused path is counted in the plan', deniedPlan.deniedFiles === 1, 'deniedFiles=' + deniedPlan.deniedFiles)
+  check('and named, not just counted', Array.isArray(deniedPlan.deniedList) && deniedPlan.deniedList.some((p) => /locked\.mjs$/.test(p)),
+    JSON.stringify(deniedPlan.deniedList))
 }
 
 // The planner runs once per cache window and opens one handle per conversation;

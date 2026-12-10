@@ -185,13 +185,15 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
 
   // A path the file system refuses (EACCES/EPERM) is not "gone": it is still on
   // disk and this pass cannot judge it. The plan must name it, not just count it.
+  // Built from os.tmpdir() so the scratch rule matches on every platform.
+  const deniedRoot = fsPath.join(os.tmpdir(), '.scratch', 'locked.mjs')
   const deniedFake = {
     get: (name) => (name === 'sessions' ? { list: () => [] } : name === 'sessionPersistence' ? {
       list: async () => [{ header: { id: 'session-locked' } }],
       open: async (id) => ({
         read: async (off, len) => (off ? { events: [] } : { events: [
-          { type: 'session', id, createdAt: old, cwd: 'D:\\nowhere' },
-          { type: 'tool/call', time: old, data: { name: 'write', callId: 'c9', arguments: JSON.stringify({ file_path: 'D:\\nowhere\\.scratch\\locked.mjs' }) } },
+          { type: 'session', id, createdAt: old, cwd: os.tmpdir() },
+          { type: 'tool/call', time: old, data: { name: 'write', callId: 'c9', arguments: JSON.stringify({ file_path: deniedRoot }) } },
         ] }),
       }),
     } : undefined),

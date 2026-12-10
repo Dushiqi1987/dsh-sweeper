@@ -271,6 +271,27 @@ try {
   } finally {
     failServer.kill()
   }
+  // Disk tab: the feature promises three priority levels and one sentence per
+  // file. A dump that carries the levels but not the sentences is the exact
+  // half-implemented state this checks against.
+  const diskServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: { ...process.env, PORT: String(PORT + 6) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let diskReady = false
+  diskServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) diskReady = true })
+  try {
+    for (let i = 0; i < 50 && !diskReady; i++) await wait(100)
+    if (!diskReady) throw new Error('disk replay server did not start')
+    const diskDom = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=disk&stop=6000`)
+    const diskText = diskDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/随便删/.test(diskText) && /适中/.test(diskText) && /危险/.test(diskText), 'the disk tab shows all three priority levels')
+    ok(/上一次安装留下的临时包/.test(diskText), "each file carries the model's own sentence")
+    ok(/看起来是签过的合同/.test(diskText), 'a file the model calls dangerous still says why')
+    ok(/删除前请逐条确认/.test(diskText), 'the dangerous section warns before anyone selects it')
+  } finally {
+    diskServer.kill()
+  }
 } catch (e) {
   fails.push(String(e && e.message ? e.message : e))
   console.log('FAIL ' + e.message)
@@ -282,4 +303,4 @@ if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')
   process.exit(1)
 }
-console.log('\nreview-tab regression check OK')
+console.log('\ntab regression check OK')

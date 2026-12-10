@@ -129,6 +129,33 @@ function json(res, code, body) {
   res.end(text)
 }
 
+
+// Disk tab fixture. Every row carries the model's own sentence, the tier it
+// moved to and the rule that put it there initially, because those are the
+// three things the page has to explain per row.
+const T = (n) => Date.now() - n * 86400000
+const DISK_DEL = (674) * 1024
+const DISK_ROWS = [
+  { key: 'disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\msi9f2.tmp', size: 73400320, mtime: T(12), ageDays: 12, tier: 'safe', ruleTier: 'safe', note: '上一次安装留下的临时包，删了要装时还能重新下载', reason: '', reviewed: true, dir: false, deletable: true },
+  { key: 'disk:c:\\users\\me\\appdata\\local\\temp\\thumbs.db', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\Thumbs.db', size: 512000, mtime: T(30), ageDays: 30, tier: 'safe', ruleTier: 'safe', note: '缩略图缓存，系统会自己重建', reason: '', reviewed: true, dir: false, deletable: true },
+  { key: 'disk:c:\\users\\me\\downloads\\old-installer.exe', path: 'C:\\Users\\me\\Downloads\\old-installer.exe', size: 214748364, mtime: T(45), ageDays: 45, tier: 'moderate', ruleTier: 'moderate', note: '装过一次的安装包，确认那套软件不需要重装再删', reason: '', reviewed: true, dir: false, deletable: true },
+  { key: 'disk:c:\\users\\me\\downloads\\report.zip', path: 'C:\\Users\\me\\Downloads\\report.zip', size: 5242880, mtime: T(9), ageDays: 9, tier: 'moderate', ruleTier: 'danger', note: '压缩包里看不出是什么，建议先解开看一眼', reason: '', reviewed: true, dir: false, deletable: true },
+  { key: 'disk:c:\\users\\me\\downloads\\合同扫描件.pdf', path: 'C:\\Users\\me\\Downloads\\合同扫描件.pdf', size: 2097152, mtime: T(400), ageDays: 400, tier: 'danger', ruleTier: 'danger', note: '看起来是签过的合同，删了找不回来', reason: '', reviewed: true, dir: false, deletable: true },
+]
+const DISK_TIERS = { safe: { count: 2, bytes: 73400320 + 512000 }, moderate: { count: 2, bytes: 214748364 + 5242880 }, danger: { count: 1, bytes: 2097152 } }
+let DISK_REVIEWING = process.env.DISK_REVIEWING === '1'
+const diskView = () => ({
+  token: 'disk-replay-token',
+  scannedAt: Date.now() - 120000,
+  roots: [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 'C:\\Users\\me\\Downloads' }],
+  rows: DISK_ROWS,
+  tiers: DISK_TIERS,
+  warnings: ['skipped 2 links'],
+  truncated: false,
+  review: { state: 'done', ms: 8200, total: 5, reviewed: 5, changed: 3, failed: 0, usage: { inputTokens: 2100, outputTokens: 480, totalTokens: 2580 } },
+  job: null,
+})
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://local')
   const p = url.pathname
@@ -288,6 +315,37 @@ const server = http.createServer(async (req, res) => {
         ] : [],
       },
     })
+  }
+
+  if (p === '/plugins/dsh-sweeper/disk/roots') {
+    return json(res, 200, { roots: diskView().roots, limits: { maxEntries: 600, maxBatch: 30 }, scannedAt: diskView().scannedAt })
+  }
+  if (p === '/plugins/dsh-sweeper/disk/scan' && req.method === 'POST') {
+    DISK_REVIEWING = false
+    return json(res, 200, { ...diskView(), ms: 900 })
+  }
+  if (p === '/plugins/dsh-sweeper/disk/status') {
+    if (!DISK_REVIEWING) return json(res, 200, diskView())
+    return json(res, 200, {
+      ...diskView(),
+      review: { state: 'running', ms: 4200, total: 5, reviewed: 2, changed: 2, failed: 0, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 } },
+      job: { id: 'job-disk', state: 'running', total: 5, done: 2, changed: 2, failed: 0, ms: 4200, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 }, errors: [] },
+    })
+  }
+  if (p === '/plugins/dsh-sweeper/disk/review' && req.method === 'POST') {
+    SEEN.review += 1
+    if (DISK_REVIEWING) return json(res, 409, { error: 'a disk review is already running' })
+    const mode = url.searchParams.get('reviewState') || (process.env.DISK_STATE || '')
+    if (mode === 'failed') return json(res, 502, { error: 'model call failed: provider returned 502' })
+    DISK_REVIEWING = true
+    return json(res, 202, { jobId: 'job-disk', total: 5, concurrency: 2, estTokens: 350, job: { id: 'job-disk', state: 'running', total: 5, done: 0, changed: 0, failed: 0, ms: 0, usage: null, errors: [] } })
+  }
+  if (p === '/plugins/dsh-sweeper/disk/cancel') return json(res, 200, { cancelled: true })
+  if (p === '/plugins/dsh-sweeper/disk/delete' && req.method === 'POST') {
+    const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
+    if (body.token !== 'disk-replay-token') return json(res, 409, { error: 'this disk list is out of date; scan and review again', stale: true })
+    if (body.confirmed !== true) return json(res, 400, { error: 'confirmation required' })
+    return json(res, 200, { moved: ['disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp'], failed: [], refused: [], batch: { id: 'mreplay9-eeeeee', count: 1, bytes: 73400320 }, tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger } })
   }
 
   res.writeHead(404); res.end(JSON.stringify({ error: 'no route ' + p }))

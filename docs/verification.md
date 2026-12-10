@@ -754,3 +754,11 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 现象：「模型建议 · 可选清理」固定只渲染前 40 条，其余只写一句「只显示前 40 项」。模型一次提议 57 条时，后 17 条在页面上不存在，既看不到也选不中——它们在插件里永远清不掉，除非重新跑一次模型。
 - 修法：`lib/client.js` 默认渲染全部建议，超过 40 条时给一个「收起，只看前 40 项 / 显示全部 N 项」的切换；不再有渲染不到的行。
 - 验证：`test/harness.js` 新增 `extraMany`（57 条建议），断言第 57 条 `m56.mjs` 出现在页面且出现「收起，只看前 40 项」；把渲染改回 `slice(0, 40)` 立刻红。
+
+### 102. Disk cleanup tab (v1.6)
+
+- 新增 `lib/disk.js`（枚举、分档、模型说明、限流）、`/disk/roots|scan|status|review|cancel|delete` 六个路由、`DiskPanel` 与 `disk` 图标。
+- 只读：扫描只做 `readdir`/`lstat`；删除走 `quarantine()`，与其它清理共用同一个回收站与恢复流程。
+- 安全：`realpath` 校验、拒绝盘符根/`.dsh`/`~/.agents`/Windows 系统目录、跳过链接、模型最多挪一档、危险档需二次勾选、删除前重验大小与 mtime。
+- 验证：`test/disk.mjs` 30 条断言（规则、clamp、解析、遍历上限、链接、保护根）；`test/browser/check.mjs` 4 条浏览器断言（三档并排、每行说明、危险档说明、危险提示语）；`test/harness.js` 有 `diskEmpty/diskScan/diskReviewing/diskDialog` 四个种子；`messages`、`contract`、`route-fields` 全部覆盖新文案与字段。
+- 反向：把 `clampTier` 的「最多挪一档」去掉，`test/disk.mjs` 的 clamp 断言立即红；把 `disk.js` 的 `reviewed` 说明去掉，浏览器检查的「每行说明」立刻红。

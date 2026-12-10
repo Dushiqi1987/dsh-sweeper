@@ -187,6 +187,10 @@ const cases = [
   ['deepCancelledEmpty', { status: 'ready', report, tab: 'deep', deepPlan, deepJob: { ...deepJob, state: 'cancelled', sessions: [], sweep: [], optional: [], totals: { ...deepJob.totals, done: 0 } } },
     { expect: [/已停止。这次没有得出任何结论/] }],
   ['deepDialog', { status: 'ready', report, tab: 'deep', deepPlan, deepJob, dialog: { kind: 'deepDelete', keys: ['dk1', 'dk3'], count: 2, bytes: 8912, unsure: 1 } }],
+  // The count of unreadable paths is not actionable on its own; the page has to
+  // say which paths this pass could not look at.
+  ['deepDenied', { status: 'ready', report, tab: 'deep', deepPlan: { ...deepPlan, deniedFiles: 2, deniedList: ['D:\\OpenFuture\\.scratch\\locked.mjs', 'D:\\OpenFuture\\.scratch\\locked2.mjs'] } },
+    { expect: [/没有权限/, /locked\.mjs/] }],
   ['deepSkip', { status: 'ready', report, tab: 'deep', deepPlan: { week: 7, concurrency: 4, totalEstTokens: 0, skipped: 9, sessions: [] } }],
   ['deepSkip2', { status: 'ready', report, tab: 'deep', deepPlan: { ...deepPlan, skipped: 9 } }],
   ['deepEmptyPage', {

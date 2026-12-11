@@ -211,6 +211,42 @@ if (typeof AbortController !== 'function') {
     'batches=' + batchesSeen + ' reviewed=' + JSON.stringify(quiet.rows.map((r) => r.reviewed)))
 }
 
+// A delete can land while the model is still reading the list. The batch that
+// lands afterwards must not put the moved files back on the page.
+{
+  const notes = Array.from({ length: 31 }, (_, i) => '#' + (i + 1) + ' S 临时文件，可以删').join('\n')
+  const answeringCtx = {
+    get(name) {
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'fake' }) }
+      if (name !== 'llm') return null
+      return {
+        async prepareCall() {
+          return {
+            config: {},
+            async *stream() { yield { type: 'text-delta', text: notes } },
+          }
+        },
+      }
+    },
+  }
+  const rows = Array.from({ length: 31 }, (_, i) => ({
+    key: 'k' + i, path: 'C:/x/file' + i + '.tmp', size: 9000, mtime: Date.now() - 86400000,
+    tier: 'safe', ruleTier: 'safe', note: '', reviewed: false,
+  }))
+  const live = new Set(rows.map((r) => r.key))
+  let last = []
+  const cut = await reviewRows(answeringCtx, rows, {
+    concurrency: 1,
+    alive: () => [...live],
+    onBatch: (list) => {
+      last = list.map((r) => r.key)
+      if (list.length && !live.has('gone')) { live.delete('k5'); live.add('gone') }
+    },
+  })
+  check('a file deleted mid-review does not come back in later batches', !last.includes('k5'), last.join(','))
+  check('the finished review also leaves the deleted file out', cut.rows.length === 30 && !cut.rows.some((r) => r.key === 'k5'))
+}
+
 if (fails.length) {
   console.error('\n' + fails.length + ' disk assertion(s) failed: ' + fails.join(', '))
   process.exitCode = 1

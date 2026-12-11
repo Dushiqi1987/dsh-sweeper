@@ -822,3 +822,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 现象：磁盘清理最多能加 4 个目录，`splitRoots` 只按原字符串比较、`scanRoots` 每个根各走一遍，于是 `E:\` + `E:\Downloads`（或同一个目录写两遍 `E:\Downloads` / `e:\downloads\`）会把父子目录里的同一个文件列两遍：页面上出现两条一模一样、key 相同的候选，该文件被模型看两遍（白花 token），「可以释放」的总量按两倍算，删的时候还会因为 key 重复互相顶掉。
 - 修法：`splitRoots` 用 `normKey` 去重（保留第一次出现的顺序，重复项不再占 4 个名额）；`scanRoots` 返回前按 `normKey(path)` 去重行、按 `path|reason` 去重警告。
 - 验证：`test/disk.mjs` 造 `overlap/inner/big.bin`（9000 字节），`splitRoots([parent, parent+sep])` 断言只剩 1 个；`scanRoots([parent, child])` 断言该文件只出现 1 次、字节合计 9000。反向：去掉去重后三条断言同时变红，字节合计变成 18000。
+### 112. "Not passed the checks" lists still spelled their reasons in English
+
+- 现象：深度清理页的「模型提到但没通过校验的 N 项」和复核页的「另有 N 条建议没通过安全校验，已丢弃」两处，直接把服务端 `reason` 原句拼进页面，于是中文界面里出现 `D:\OpenFuture\.scratch\app.ts — tracked by git`；同样绕过的还有两条 toast：「没有文件被移动：the file changed after the scan」和 `res.reason`（没有闲置对话时服务端的 `no idle conversation still owns files`）。
+- 根因：`lib/client.js` 的 `REASONS` 表里这些句子早有中文映射，`humanReason()` 也一直存在，但这四个地方直接用了 `r.reason` / `res.reason`，没经过它——和 v1.7.1 修的磁盘页是同一类漏洞（表在、入口没走）。
+- 修法：四处（两处列表、两处 toast）都改为 `humanReason(...)`；`REASONS` 里没有的句子仍原样显示，不吞掉未知消息。
+- 验证：`test/harness.js` 的 `review` 与 `deepRun` 状态本来就带 `rejected: [{ path: '…', reason: 'tracked by git' }]` 夹具；补上断言「页面出现『被 git 跟踪』且不出现 `tracked by git`」——修复前 `PROBLEMS: 2`（两条都是 `missing text` / 命中英文原句），修复后 `ALL STATES OK`。反向：把两处 `humanReason` 去掉，两条断言重新变红；恢复后全绿。浏览器回放 `check.mjs` 与整套离线测试同轮全绿。

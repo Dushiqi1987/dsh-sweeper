@@ -5,7 +5,7 @@
  *   node test/trash.mjs
  */
 
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyOf } from './helpers.mjs'
@@ -13,7 +13,7 @@ import { keyOf } from './helpers.mjs'
 const root = await mkdtemp(join(tmpdir(), 'dsh-sweeper-trash-'))
 process.env.DSH_HOME = join(root, 'home')
 
-const { quarantine, restore, purge, listBatches, trashRoot, rejectionReason, moveReason, countFiles } = await import('../lib/trash.js')
+const { quarantine, restore, purge, listBatches, trashRoot, rejectionReason, moveReason, countFiles, moveFile } = await import('../lib/trash.js')
 const { normKey } = await import('../lib/paths.js')
 
 const fails = []
@@ -213,6 +213,21 @@ check('purging the same batch twice answers missing the second time',
 check('a bare errno becomes a sentence', moveReason({ code: 'EPERM' }) === 'permission denied while moving the file')
 check('an unknown errno still names itself', moveReason({ code: 'EWHATEVER' }) === 'EWHATEVER')
 check('a plain error keeps its message', moveReason(new Error('boom')) === 'Error: boom')
+
+// ── moving across volumes keeps the file's timestamp ──────────────────────
+{
+  const src = join(work, 'cross-volume.bin')
+  await writeFile(src, payload)
+  const old = new Date('2020-01-02T03:04:05Z')
+  await utimes(src, old, old)
+  const dest = join(root, 'home', 'moved.bin')
+  const cross = async () => { const e = new Error('cross-device link'); e.code = 'EXDEV'; throw e }
+  await moveFile(src, dest, { renameImpl: cross })
+  const st = await stat(dest)
+  check('a copy move keeps the modification time', Math.abs(st.mtimeMs - old.getTime()) < 1000, String(st.mtimeMs))
+  check('a copy move keeps the bytes', (await readFile(dest, 'utf8')) === payload)
+  check('a copy move removes the source', await stat(src).then(() => false).catch(() => true))
+}
 
 await rm(root, { recursive: true, force: true })
 console.log(fails.length ? '\nFAIL\n- ' + fails.join('\n- ') : '\ntrash OK')

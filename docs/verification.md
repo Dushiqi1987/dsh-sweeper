@@ -795,3 +795,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 根因：`reviewRows` 一直往回调里传开始时的 `out` 快照，从不问调用方「这些行还在吗」。
 - 修法：`reviewRows` 新增可选 `alive: () => string[]`，每批落地与最终返回都只保留仍然在列表里的 key；`/disk/review` 传 `alive: () => state.disk.rows.map((r) => r.key)`。删除路由本身不变，行被移走就像以前一样从 `state.disk.rows` 里去掉。
 - 验证：`test/disk.mjs` 用 31 行造两批，第一批落地后删掉 `k5`，断言第二批不再包含它、最终 `rows.length === 30`；反向：去掉两处过滤，两条断言立刻红（`last` 里又出现 `k0…k30`），恢复后 44 条断言全过。
+
+### 108. The disk tab offered DSH's own session files as cleanup candidates
+
+- 现象（v1.7.6 发布后自查）：磁盘页让你选目录扫描，默认是临时目录和「下载」。但把一个包含 `~/.dsh` 的目录（或直接选 `~/.dsh`）加进来时，`scanRoots` 只按扩展名/大小分档，于是 `sessions/*.jsonl`、附件、插件状态都成了候选——本地模型还会逐条给它们写「可以删」的说明，白花 token；真去勾选，`/disk/delete` 又只回一句英文 `inside DSH state` 拒绝。页面的承诺是「绝不碰对话记忆」，却在候选里把它们列了出来。
+- 根因：`lib/trash.js` 的删除前复核会挡住 DSH 数据，但 `lib/disk.js` 的扫描完全不认识 DSH_HOME、`~/.agents` 和插件自己的回收站。
+- 修法：`scanRoots` 增加 `stateRoots()` / `insideState()`（`dshHome()`、`~/.agents`、`trashRoot()`）；被选中的根目录在 DSH 数据里就整条跳过并写 `warnings`（`DSH state, never cleaned`）；走到子目录时同样跳过，父目录里其它文件照常列出。客户端 `REASONS` 增加 `/DSH state/i` 的中文映射（顺带覆盖删除复核的 `inside DSH state`）。
+- 验证：`test/disk.mjs` 用 `DSH_HOME` 指向临时目录，造 `home/sessions/session.jsonl` 与同级 `loose.tmp`：直接选 `home` → 0 候选且有说明；选上级目录 → 不含 `session.jsonl`、仍含 `loose.tmp`。反向：去掉两处 `insideState` 跳过，第一条立即红（`session.jsonl` 出现在候选里）；恢复后全部通过。

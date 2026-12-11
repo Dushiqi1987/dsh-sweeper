@@ -104,6 +104,18 @@ const check = (name, ok, detail) => {
   const capped = await scanRoots([root], { maxEntries: 1 })
   check('respects maxEntries', capped.rows.length === 1 && capped.truncated === true)
 
+  // Hitting the number exactly is not the same as leaving files behind: the
+  // page turns this flag into "只列出了前 N 项", which would be untrue.
+  const exact = join(root, 'exact')
+  await mkdir(exact, { recursive: true })
+  await writeFile(join(exact, 'one.log'), Buffer.alloc(5000))
+  await writeFile(join(exact, 'two.log'), Buffer.alloc(5000))
+  const fits = await scanRoots([exact], { maxEntries: 2 })
+  check('a folder that fits exactly is complete', fits.rows.length === 2 && fits.truncated === false)
+  await writeFile(join(exact, 'three.log'), Buffer.alloc(5000))
+  const justOver = await scanRoots([exact], { maxEntries: 2 })
+  check('one file past the limit still counts as truncated', justOver.rows.length === 2 && justOver.truncated === true)
+
   const guarded = await scanRoots([join(root, 'nope'), 'C:\\Windows', join(process.env.USERPROFILE || tmpdir(), '.dsh')], {})
   check('missing folders are reported, not fatal', guarded.warnings.some((w) => w.reason === 'not found'))
   check('windows folder is refused', guarded.warnings.some((w) => /system folder/.test(w.reason)))

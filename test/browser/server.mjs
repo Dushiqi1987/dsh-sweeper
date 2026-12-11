@@ -141,6 +141,7 @@ const DISK_ROWS = [
   { key: 'disk:c:\\users\\me\\downloads\\old-installer.exe', path: 'C:\\Users\\me\\Downloads\\old-installer.exe', size: 214748364, mtime: T(45), ageDays: 45, tier: 'moderate', ruleTier: 'moderate', note: '装过一次的安装包，确认那套软件不需要重装再删', reason: '', reviewed: true, dir: false, deletable: true },
   { key: 'disk:c:\\users\\me\\downloads\\report.zip', path: 'C:\\Users\\me\\Downloads\\report.zip', size: 5242880, mtime: T(9), ageDays: 9, tier: 'moderate', ruleTier: 'danger', note: '压缩包里看不出是什么，建议先解开看一眼', reason: '', reviewed: true, dir: false, deletable: true },
   { key: 'disk:c:\\users\\me\\downloads\\blob.bin', path: 'C:\\Users\\me\\Downloads\\blob.bin', size: 39845888, mtime: T(60), ageDays: 60, tier: 'moderate', ruleTier: 'moderate', note: '', reason: 'unknown type, ask before removing', reviewed: false, dir: false, deletable: true },
+  { key: 'disk:c:\\users\\me\\projects\\web\\node_modules', path: 'C:\\Users\\me\\Projects\\web\\node_modules', size: null, mtime: T(180), ageDays: 180, tier: 'moderate', ruleTier: 'moderate', note: '项目依赖，只有能重装时才动它', reason: '', reviewed: true, dir: true, deletable: false },
   { key: 'disk:c:\\users\\me\\downloads\\合同扫描件.pdf', path: 'C:\\Users\\me\\Downloads\\合同扫描件.pdf', size: 2097152, mtime: T(400), ageDays: 400, tier: 'danger', ruleTier: 'danger', note: '看起来是签过的合同，删了找不回来', reason: '', reviewed: true, dir: false, deletable: true },
 ]
 const DISK_TIERS = { safe: { count: 2, bytes: 73400320 + 512000 }, moderate: { count: 2, bytes: 214748364 + 5242880 }, danger: { count: 1, bytes: 2097152 } }

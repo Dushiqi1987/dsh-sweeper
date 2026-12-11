@@ -802,3 +802,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 根因：`lib/trash.js` 的删除前复核会挡住 DSH 数据，但 `lib/disk.js` 的扫描完全不认识 DSH_HOME、`~/.agents` 和插件自己的回收站。
 - 修法：`scanRoots` 增加 `stateRoots()` / `insideState()`（`dshHome()`、`~/.agents`、`trashRoot()`）；被选中的根目录在 DSH 数据里就整条跳过并写 `warnings`（`DSH state, never cleaned`）；走到子目录时同样跳过，父目录里其它文件照常列出。客户端 `REASONS` 增加 `/DSH state/i` 的中文映射（顺带覆盖删除复核的 `inside DSH state`）。
 - 验证：`test/disk.mjs` 用 `DSH_HOME` 指向临时目录，造 `home/sessions/session.jsonl` 与同级 `loose.tmp`：直接选 `home` → 0 候选且有说明；选上级目录 → 不含 `session.jsonl`、仍含 `loose.tmp`。反向：去掉两处 `insideState` 跳过，第一条立即红（`session.jsonl` 出现在候选里）；恢复后全部通过。
+
+### 109. Folders were shown as "0 B, 0 days old" in the disk tab
+
+- 现象（v1.7.7 发布后自查）：磁盘页会把 `node_modules`、`__pycache__`、缩略图缓存这类**只展示、不可删**的文件夹也列进候选。`lib/disk.js` 造这些行时写的是 `size: 0, mtime: 0`，页面又用 `fmtBytes(it.size || 0)` 和 `it.ageDays + ' 天'` 直接显示，于是 `node_modules` 变成「0 B · 0 天」——看起来像个空文件夹，诱导用户觉得删了也没损失。
+- 根因两层：扫描端没有给文件夹真实时间（也没说体积未知）；服务端 `ageDays: r.mtime ? … : null` 之前是 `(r.mtime || now)`，`0` 被当成「现在」，把「未知」洗成了「今天」。
+- 修法：文件夹行改为 `size: null` + 真实 `lstat` 的 mtime（不递归求和，扫描仍是一次目录读取）；`lib/index.js` 只有 mtime 为真数才算 `ageDays`；客户端把 `null` 显示成「大小未统计 / 时间未统计」，不再用 0 冒充。
+- 验证：`test/disk.mjs` 造 `proj/node_modules/pkg/index.js`，断言文件夹行 `size === null` 且 `mtime > 0`；浏览器回放加一行 `size: null, dir: true` 的 `node_modules` 夹具，断言页面出现「大小未统计」且不再是 `0 B`。反向：把 `size: null` 改回 `0`、客户端改回 `fmtBytes(it.size || 0)`，两条离线断言与那条浏览器断言同时变红；恢复后全绿。

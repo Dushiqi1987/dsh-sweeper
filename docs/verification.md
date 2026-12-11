@@ -781,3 +781,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 根因：`lib/disk.js` 的 `askBatch` 把所有 abort 都当成自己的超时；`reviewRows` 把任何异常都算进 `failed`，从不看 `opts.signal`。
 - 修法：`askBatch` 区分「外部要求停止」（`model call cancelled`）与自身 120 秒超时；`reviewRows` 在 signal 已 abort 时直接收工，不计数、不记错误；宿主 abort 时若把流安静结束，这一批也不算已完成（不 `applyNotes`、不触发 `onBatch`），避免把没拿到说明的行标成 reviewed。
 - 验证：`test/disk.mjs` 新增三条断言（停止不计失败、停止报 cancelled 而不是 timed out、安静结束的流不产生批也不标记 reviewed）；反向：删掉 `reviewRows` 里两处 guard 各让一条断言变红。Node 14 没有全局 `AbortController`，测试内自带最小 polyfill，宿主里仍是真实实现。
+
+### 106. A folder that filled the list exactly was called truncated
+
+- 现象（v1.7.4 发布后自查）：磁盘扫描的上限是 600 项，但 `scanRoots` 把「列了 600 项」直接当成「还有更多」，于是页面在文件正好 600 个时也说「目录里的文件超过 600 个，这里只列出了前 600 项」。一个都没漏，却说有东西被藏起来了。
+- 根因：`truncated: rows.length >= maxEntries` 分不清「填满最后一个名额」和「因为名额用完而留下文件」。
+- 修法：遍历改成带标记的外层循环，只有当真的还有没处理的条目（同一目录里剩下的文件，或队列里还有目录）时才置 `truncated`；填满正好最后一项不再算截断。
+- 验证：`test/disk.mjs` 新增两条断言——2 个文件、上限 2 → 完整；加到第 3 个、上限 2 → 截断。反向：把返回值改回 `rows.length >= maxEntries`，第一条断言立刻红；恢复后 42 条断言全过。

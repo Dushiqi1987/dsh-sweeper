@@ -247,6 +247,29 @@ if (typeof AbortController !== 'function') {
   check('the finished review also leaves the deleted file out', cut.rows.length === 30 && !cut.rows.some((r) => r.key === 'k5'))
 }
 
+// ── DSH state is never offered ────────────────────────────────────────────
+{
+  const base = await mkdtemp(join(tmpdir(), 'sweeper-disk-state-'))
+  const home = join(base, 'home')
+  await mkdir(join(home, 'sessions'), { recursive: true })
+  await writeFile(join(home, 'sessions', 'session.jsonl'), 'x'.repeat(9000))
+  await writeFile(join(base, 'loose.tmp'), 'y'.repeat(9000))
+  const prev = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const picked = await scanRoots([home], { maxEntries: 100 })
+    check('picking DSH state itself yields no candidates', picked.rows.length === 0, picked.rows.map((r) => r.path).join(','))
+    check('and says why it was skipped', picked.warnings.some((w) => /DSH state/i.test(String(w && w.reason))))
+    const parent = await scanRoots([base], { maxEntries: 100 })
+    check('a parent folder does not walk into DSH state', !parent.rows.some((r) => r.path.startsWith(home)), parent.rows.map((r) => r.path).join(','))
+    check('the unrelated file next to it is still offered', parent.rows.some((r) => r.path.endsWith('loose.tmp')))
+  } finally {
+    if (prev === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prev
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
 if (fails.length) {
   console.error('\n' + fails.length + ' disk assertion(s) failed: ' + fails.join(', '))
   process.exitCode = 1

@@ -6,7 +6,7 @@
  *   node test/deep.js
  */
 
-import { runDeep, planDeep, parseReply, buildDigest, estimateTokens, forgetRestored, vetDeepResult, _internal } from '../lib/deep.js'
+import { runDeep, planDeep, parseReply, buildDigest, estimateTokens, forgetRestored, vetDeepResult, uniqueRejected, _internal } from '../lib/deep.js'
 import { normKey, joinPath } from '../lib/paths.js'
 import { cand as candFixture, keyOf } from './helpers.mjs'
 import fs from 'node:fs'
@@ -481,6 +481,26 @@ if (true) {
   check('a path the scanner already ranked keeps the scanner tier', !!gotListed && gotListed.tier === 'safe' && gotListed.discovered === false, JSON.stringify(gotListed && { tier: gotListed.tier, discovered: gotListed.discovered }))
   check('a path the model dug up is still unsure', !!gotFresh && gotFresh.tier === 'unsure' && gotFresh.discovered === true, JSON.stringify(gotFresh && { tier: gotFresh.tier, discovered: gotFresh.discovered }))
   fs.rmSync(dir, { recursive: true, force: true })
+}
+
+{
+  // The pass records every refusal twice on purpose: once on the conversation
+  // row (a reload rebuilds the list from it) and once in the pass-wide running
+  // total. The page serves the union, so before the fix it printed every
+  // sentence twice and counted "4 rejected" for two files.
+  const rowRejected = [
+    { path: 'D:\\proj\\.scratch\\a.ts', reason: 'tracked by git' },
+    { path: 'D:\\proj\\.scratch\\b.ts', reason: 'tracked by git' },
+  ]
+  const passRejected = rowRejected.map((x) => ({ ...x }))
+  const all = uniqueRejected(rowRejected.concat(passRejected))
+  check('a refusal recorded twice is shown once', all.length === 2 && all[0].path === rowRejected[0].path && all[1].path === rowRejected[1].path, JSON.stringify(all))
+  const twoReasons = uniqueRejected([
+    { path: 'D:\\proj\\.scratch\\a.ts', reason: 'tracked by git' },
+    { path: 'D:\\proj\\.scratch\\a.ts', reason: 'the file changed after the deep plan' },
+  ])
+  check('the same file refused for two reasons keeps both lines', twoReasons.length === 2, JSON.stringify(twoReasons))
+  check('an empty list stays empty', uniqueRejected(undefined).length === 0 && uniqueRejected([]).length === 0)
 }
 
 check('_internal exposes the pieces the host uses', typeof _internal.describeSession === 'function' && typeof _internal.candidatesOf === 'function')

@@ -828,3 +828,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 根因：`lib/client.js` 的 `REASONS` 表里这些句子早有中文映射，`humanReason()` 也一直存在，但这四个地方直接用了 `r.reason` / `res.reason`，没经过它——和 v1.7.1 修的磁盘页是同一类漏洞（表在、入口没走）。
 - 修法：四处（两处列表、两处 toast）都改为 `humanReason(...)`；`REASONS` 里没有的句子仍原样显示，不吞掉未知消息。
 - 验证：`test/harness.js` 的 `review` 与 `deepRun` 状态本来就带 `rejected: [{ path: '…', reason: 'tracked by git' }]` 夹具；补上断言「页面出现『被 git 跟踪』且不出现 `tracked by git`」——修复前 `PROBLEMS: 2`（两条都是 `missing text` / 命中英文原句），修复后 `ALL STATES OK`。反向：把两处 `humanReason` 去掉，两条断言重新变红；恢复后全绿。浏览器回放 `check.mjs` 与整套离线测试同轮全绿。
+### 113. "Failed the checks" list showed every refusal twice
+
+- 现象：深度清理页折叠着的「模型提到但没通过校验的 N 项」，同一条原因会出现两次（`D:\proj\.scratch\a.ts — tracked by git` 紧跟着一模一样的一行），N 也按两倍算——两个被挡下的文件写成「4 项」。挡下的原因越常见（git 跟踪、不在工作目录）越容易撞上。
+- 根因：每批校验完，拒绝项同时写进两处——会话行 `row.rejected`（刷新页面后从这里重建列表）和 `job.rejectedAll`（运行中的累计量）。`deepView()` 又发布两者之并：`((deep && deep.rejected) || []).concat(job.rejectedAll || [])`，同一批条目于是被记两遍。
+- 修法：`lib/deep.js` 新增 `uniqueRejected(list)`——按 `path + reason` 去重、保留首次出现顺序；同一路径不同原因算两次不同的拒绝，仍然保留。`deepView()` 发布前用它合并两处来源。
+- 验证：`test/deep.mjs` 造两条拒绝、各记两遍（模拟会话行 + 累计量），断言合并后剩 2 条且顺序不变；同一路径两种原因断言保留 2 条；`undefined` / 空数组返回空。反向：把 `uniqueRejected` 改成原样返回，第一条断言立即红（输出 4 条：同一文件出现两遍），恢复后 `deep pass OK`。同轮离线全套、`harness.js`（ALL STATES OK）与 `check.mjs` 全绿。

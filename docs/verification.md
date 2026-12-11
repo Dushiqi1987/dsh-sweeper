@@ -809,3 +809,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 根因两层：扫描端没有给文件夹真实时间（也没说体积未知）；服务端 `ageDays: r.mtime ? … : null` 之前是 `(r.mtime || now)`，`0` 被当成「现在」，把「未知」洗成了「今天」。
 - 修法：文件夹行改为 `size: null` + 真实 `lstat` 的 mtime（不递归求和，扫描仍是一次目录读取）；`lib/index.js` 只有 mtime 为真数才算 `ageDays`；客户端把 `null` 显示成「大小未统计 / 时间未统计」，不再用 0 冒充。
 - 验证：`test/disk.mjs` 造 `proj/node_modules/pkg/index.js`，断言文件夹行 `size === null` 且 `mtime > 0`；浏览器回放加一行 `size: null, dir: true` 的 `node_modules` 夹具，断言页面出现「大小未统计」且不再是 `0 B`。反向：把 `size: null` 改回 `0`、客户端改回 `fmtBytes(it.size || 0)`，两条离线断言与那条浏览器断言同时变红；恢复后全绿。
+
+### 110. A file moved across drives came back with today's date
+
+- 现象：`lib/trash.js` 的 `moveFile` 先 `rename`，失败时回退 `copyFile`+`unlink`。Windows 的 `CopyFileW` 会顺带保留 mtime，所以本机看不出来；Linux 的 `copyFile` 只复制内容，跨挂载点（磁盘清理只读挂载、系统盘/数据盘分开）移进回收站的文件**再恢复就变成“今天修改”**。对按时间判断“能不能删”的文件和相册、源码树，这是真损失。
+- 修法：复制前 `stat` 源文件，复制后 `utimes(dest, st.atime, st.mtime)`（尽力而为，文件系统不允许就只丢时间戳，不丢内容），之后才 `unlink` 源。`moveFile` 导出并接受 `{ renameImpl }`，测试可注入 `EXDEV` 走复制分支。
+- 验证（CI 上的红/绿，因为本机 Windows 复制会保留 mtime，反向验证不会红）：探针分支 `probe/no-utimes`（导出 + 测试齐全，只去掉 `utimes`）在 `ci.yml` 的 ubuntu-latest 上 node 14/20/22 全红，日志里唯一失败是 `✗ a copy move keeps the modification time [1796994342838.5435]`（时间戳成了当前时刻），同跑的「字节一致」「源文件已删除」是绿的——说明红的原因正是时间戳；本分支加上 `utimes` 后同样三条测试在 ubuntu 上转绿。
+- 反向复核（本机）：`test/trash.mjs` 在 Windows 上无论有无 `utimes` 都绿，故不把它当作红/绿证据，只作为回归护栏。

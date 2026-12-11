@@ -788,3 +788,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 根因：`truncated: rows.length >= maxEntries` 分不清「填满最后一个名额」和「因为名额用完而留下文件」。
 - 修法：遍历改成带标记的外层循环，只有当真的还有没处理的条目（同一目录里剩下的文件，或队列里还有目录）时才置 `truncated`；填满正好最后一项不再算截断。
 - 验证：`test/disk.mjs` 新增两条断言——2 个文件、上限 2 → 完整；加到第 3 个、上限 2 → 截断。反向：把返回值改回 `rows.length >= maxEntries`，第一条断言立刻红；恢复后 42 条断言全过。
+
+### 107. A file deleted mid-review came back on the page
+
+- 现象（v1.7.5 发布后自查）：模型还在逐条看的时候，用户可以直接勾选并「移到回收站」——这是允许的，安全档本来就先给用户看。但那一批文件进了回收站之后，只要后面还有一批复核结果落地，`/disk/review` 的 `onBatch` 就把开始时不变的整份快照重新赋给 `state.disk.rows`，页面上已经移走的文件又出现一遍；再选它去删，只能得到「文件已经不在那个位置了」。列表和磁盘对不上，正是这个页签最不该出的错。
+- 根因：`reviewRows` 一直往回调里传开始时的 `out` 快照，从不问调用方「这些行还在吗」。
+- 修法：`reviewRows` 新增可选 `alive: () => string[]`，每批落地与最终返回都只保留仍然在列表里的 key；`/disk/review` 传 `alive: () => state.disk.rows.map((r) => r.key)`。删除路由本身不变，行被移走就像以前一样从 `state.disk.rows` 里去掉。
+- 验证：`test/disk.mjs` 用 31 行造两批，第一批落地后删掉 `k5`，断言第二批不再包含它、最终 `rows.length === 30`；反向：去掉两处过滤，两条断言立刻红（`last` 里又出现 `k0…k30`），恢复后 44 条断言全过。

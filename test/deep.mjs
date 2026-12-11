@@ -503,6 +503,17 @@ if (true) {
   check('an empty list stays empty', uniqueRejected(undefined).length === 0 && uniqueRejected([]).length === 0)
 }
 
+{
+  // v1.7.12 shipped deepView() calling uniqueRejected while index.js never
+  // imported it: every /deep/status with a job threw "uniqueRejected is not
+  // defined" and the deep tab broke. Offline tests only imported deep.js, so
+  // nothing caught it until the in-host self-test.
+  const indexSrc = fs.readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  check('index.js imports every deep.js helper its views call',
+    /import\s*\{[^}]*\buniqueRejected\b[^}]*\}\s*from\s*'\.\/deep\.js'/.test(indexSrc),
+    'uniqueRejected is used in deepView() but not imported')
+}
+
 check('_internal exposes the pieces the host uses', typeof _internal.describeSession === 'function' && typeof _internal.candidatesOf === 'function')
 
 console.log(fails.length ? '\nFAIL\n- ' + fails.join('\n- ') : '\ndeep pass OK')

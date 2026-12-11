@@ -247,6 +247,19 @@ if (typeof AbortController !== 'function') {
   check('the finished review also leaves the deleted file out', cut.rows.length === 30 && !cut.rows.some((r) => r.key === 'k5'))
 }
 
+// ── a folder row does not pretend to be an empty file ─────────────────────
+{
+  const proj = join(tmpdir(), 'sweeper-disk-folder-' + Date.now())
+  await mkdir(join(proj, 'node_modules', 'pkg'), { recursive: true })
+  await writeFile(join(proj, 'node_modules', 'pkg', 'index.js'), 'x'.repeat(9000))
+  const out = await scanRoots([proj], { maxEntries: 100 })
+  const dirRow = out.rows.find((r) => r.dir)
+  check('a folder appears in the list', !!dirRow, out.rows.map((r) => r.path).join(','))
+  check('a folder says its size is unknown, not 0 B', dirRow && dirRow.size === null, dirRow && String(dirRow.size))
+  check('a folder keeps a real modification time', dirRow && dirRow.mtime > 0, dirRow && String(dirRow.mtime))
+  await rm(proj, { recursive: true, force: true })
+}
+
 // ── DSH state is never offered ────────────────────────────────────────────
 {
   const base = await mkdtemp(join(tmpdir(), 'sweeper-disk-state-'))

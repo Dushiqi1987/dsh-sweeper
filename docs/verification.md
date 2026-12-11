@@ -816,3 +816,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 修法：复制前 `stat` 源文件，复制后 `utimes(dest, st.atime, st.mtime)`（尽力而为，文件系统不允许就只丢时间戳，不丢内容），之后才 `unlink` 源。`moveFile` 导出并接受 `{ renameImpl }`，测试可注入 `EXDEV` 走复制分支。
 - 验证（CI 上的红/绿，因为本机 Windows 复制会保留 mtime，反向验证不会红）：探针分支 `probe/no-utimes`（导出 + 测试齐全，只去掉 `utimes`）在 `ci.yml` 的 ubuntu-latest 上 node 14/20/22 全红，日志里唯一失败是 `✗ a copy move keeps the modification time [1796994342838.5435]`（时间戳成了当前时刻），同跑的「字节一致」「源文件已删除」是绿的——说明红的原因正是时间戳；本分支加上 `utimes` 后同样三条测试在 ubuntu 上转绿。
 - 反向复核（本机）：`test/trash.mjs` 在 Windows 上无论有无 `utimes` 都绿，故不把它当作红/绿证据，只作为回归护栏。
+
+### 111. Overlapping folders listed (and counted) the same file twice
+
+- 现象：磁盘清理最多能加 4 个目录，`splitRoots` 只按原字符串比较、`scanRoots` 每个根各走一遍，于是 `E:\` + `E:\Downloads`（或同一个目录写两遍 `E:\Downloads` / `e:\downloads\`）会把父子目录里的同一个文件列两遍：页面上出现两条一模一样、key 相同的候选，该文件被模型看两遍（白花 token），「可以释放」的总量按两倍算，删的时候还会因为 key 重复互相顶掉。
+- 修法：`splitRoots` 用 `normKey` 去重（保留第一次出现的顺序，重复项不再占 4 个名额）；`scanRoots` 返回前按 `normKey(path)` 去重行、按 `path|reason` 去重警告。
+- 验证：`test/disk.mjs` 造 `overlap/inner/big.bin`（9000 字节），`splitRoots([parent, parent+sep])` 断言只剩 1 个；`scanRoots([parent, child])` 断言该文件只出现 1 次、字节合计 9000。反向：去掉去重后三条断言同时变红，字节合计变成 18000。

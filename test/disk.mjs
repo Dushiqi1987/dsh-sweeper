@@ -7,7 +7,7 @@
 
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 const {
   classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots, splitRoots,
@@ -245,6 +245,26 @@ if (typeof AbortController !== 'function') {
   })
   check('a file deleted mid-review does not come back in later batches', !last.includes('k5'), last.join(','))
   check('the finished review also leaves the deleted file out', cut.rows.length === 30 && !cut.rows.some((r) => r.key === 'k5'))
+}
+
+// ── overlapping folders do not list a file twice ──────────────────────────
+{
+  const parent = join(tmpdir(), 'sweeper-disk-overlap-' + Date.now())
+  const child = join(parent, 'inner')
+  await mkdir(child, { recursive: true })
+  const shared = join(child, 'big.bin')
+  await writeFile(shared, Buffer.alloc(9000, 1))
+
+  const twice = splitRoots([parent, parent + sep])
+  check('the same folder added twice is one folder', twice.take.length === 1, JSON.stringify(twice.take))
+
+  const out = await scanRoots([parent, child], { maxEntries: 100 })
+  const hits = out.rows.filter((r) => r.path === shared || r.path.endsWith(sep + 'big.bin'))
+  check('a file under two overlapping folders is listed once', hits.length === 1, 'listed ' + hits.length + 'x')
+
+  const counted = out.rows.filter((r) => r.path.endsWith('big.bin')).reduce((n, r) => n + (r.size || 0), 0)
+  check('and its bytes are counted once', counted === 9000, String(counted))
+  await rm(parent, { recursive: true, force: true })
 }
 
 // ── a folder row does not pretend to be an empty file ─────────────────────

@@ -913,3 +913,11 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 触发：`dumpDom` 把 stdout 的每个分块直接拼成字符串，多字节汉字被管道切在两块之间时变成 `�`；断言「继续让模型说明（还剩 1 个）」偶尔失败，同一页面手工 dump 却正常。
 - 修法：收集 `Buffer` 分块，`close` 时 `Buffer.concat(...).toString('utf8')`（stderr 同样处理）。
 - 验证：连跑 `test/browser/check.mjs` 3 次，78 条全绿；修复前同样场景约一半失败。
+
+## 磁盘：移走之后，文件要真的从列表里消失
+
+- 触发：真实宿主里点「移到回收站」，提示说成功，文件也确实进了回收站，但磁盘列表里那一行还在；再点它一次，回答「这个文件已经不见了」。原因：`quarantine()` 的返回值 `moved` 是**键字符串数组**（`manifest.entries.map(e => e.key)`），回收站删除、深度清理都直接 `new Set(result.moved)`；只有磁盘删除这条路径写成了 `result.moved.map(m => m.key)`，于是 `moved` 变成只含一个 `undefined` 的集合，宿主自己的 `state.disk.rows` 一行都没删掉，`/disk/status` 继续把已移走的文件列出来。回放用对象形状（`[{key}]`）掩盖了这一点。
+- 修法：`lib/index.js` 的磁盘删除改用 `new Set(result.moved || [])`；`lib/client.js` 同时接受字符串和对象，避免以后再被形状差异骗过。
+- 验证（真实宿主 + 回放）：
+  - 自测新增 `stale` 断言：删掉一个有说明的文件后立刻 `GET /disk/status`，该 key 必须不在 `rows` 里；把修复改回 `.map(m => m.key)` 后 `stale: 1`、`ok: false`（`disk-e2e-review` 红），恢复修复后 `stale: 0`、`ok: true`，整轮 `error: None`。
+  - 回放固定装置改成与宿主一致：`moved` 返回键字符串；`test/browser/check.mjs` 的「the moved file leaves the list」在旧的 `.key` 读法下红、修复后绿（78 条全过）。

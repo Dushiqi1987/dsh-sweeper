@@ -407,7 +407,7 @@ const server = http.createServer(async (req, res) => {
       // One file moved, one skipped because it changed after the scan: the
       // partial-failure path a user meets when Temp is being written to.
       return json(res, 200, {
-        moved: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\msi9f2.tmp', size: 73400320 }],
+        moved: ['disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp'],
         failed: [],
         refused: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\thumbcache_1234.db', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\thumbcache_1234.db', reason: 'the file changed after the scan' }],
         batch: { id: 'mreplay9-fffffff', count: 1, bytes: 73400320 },
@@ -418,15 +418,15 @@ const server = http.createServer(async (req, res) => {
       // The file passed every check and the move still failed (a lock, a
       // permission): the count alone would read as "everything else moved".
       return json(res, 200, {
-        moved: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\msi9f2.tmp', size: 73400320 }],
-        failed: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\thumbcache_1234.db', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\thumbcache_1234.db', reason: 'the file is still open by another program' }],
+        moved: ['disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp'],
+        failed: [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp\\thumbcache_1234.db', reason: 'the file is still open by another program' }],
         refused: [],
         batch: { id: 'mreplay9-dddddd', count: 1, bytes: 73400320 },
         review: { state: 'done', reviewed: 1, total: 2, failed: 0, usage: { totalTokens: 2100 } },
         tiers: { safe: { count: 0, bytes: 0 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
       })
     }
-    return json(res, 200, { moved: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\msi9f2.tmp', size: 73400320 }], failed: [], refused: [], batch: { id: 'mreplay9-eeeeee', count: 1, bytes: 73400320 }, tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger } })
+    return json(res, 200, { moved: ['disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp'], failed: [], refused: [], batch: { id: 'mreplay9-eeeeee', count: 1, bytes: 73400320 }, tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger } })
   }
 
   res.writeHead(404); res.end(JSON.stringify({ error: 'no route ' + p }))

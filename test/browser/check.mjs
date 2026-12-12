@@ -315,6 +315,53 @@ try {
       revFailServer.kill()
     }
 
+    // More files than one pass lists: the page must say the batch is capped and
+    // offer to look further; taking that offer must show files the first pass
+    // did not, and drop the note once nothing is left.
+    if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+      const moreServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(PORT + 9), DISK_MORE: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let moreReady = false
+      moreServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) moreReady = true })
+      for (let i = 0; i < 50 && !moreReady; i++) await wait(100)
+      if (!moreReady) throw new Error('more replay server did not start')
+      const morePage = await openPage(`http://127.0.0.1:${PORT + 9}/?mode=disk&stop=6000`)
+      try {
+        const bodyText = async () => String(await morePage.evaluate('document.body ? document.body.innerText : ""'))
+        let first = ''
+        for (let i = 0; i < 100; i++) {
+          first = await bodyText()
+          if (/600 项上限/.test(first)) break
+          await wait(100)
+        }
+        ok(/这一批到 600 项上限了（累计看过 4 项）/.test(first), 'a capped batch says how many files were already shown')
+        ok(/继续看后面的文件/.test(first), 'and offers to look further instead of stopping')
+        const picked = await morePage.evaluate("(() => { const b = document.querySelector('input[type=checkbox]'); if (!b) return false; b.click(); return true })()")
+        ok(picked === true, 'a row can be selected before looking further')
+        await wait(300)
+        const withSel = await bodyText()
+        ok(/先把它们移到回收站或清除选择/.test(withSel), 'a selection stops the switch before it can throw that selection away')
+        ok(!/继续看后面的文件/.test(withSel), 'and the look-further button steps aside while rows are selected')
+        await morePage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.indexOf('清除选择') >= 0); if (b) b.click(); return !!b })()")
+        await wait(300)
+        const clicked = await morePage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.indexOf('继续看后面的文件') >= 0); if (!b) return false; b.click(); return true })()")
+        ok(clicked === true, 'the look-further button is clickable')
+        let after = ''
+        for (let i = 0; i < 60; i++) {
+          after = await bodyText()
+          if (/next-1\.tmp/.test(after) && !/600 项上限/.test(after)) break
+          await wait(100)
+        }
+        ok(/next-1\.tmp/.test(after), 'looking further lists files the first pass did not')
+        ok(!/600 项上限/.test(after), 'the cap note goes away when the folder is exhausted')
+      } finally {
+        morePage.close()
+        moreServer.kill()
+      }
+    }
+
     // Deleting is the one action the user takes on this page that changes the
     // counts above the list. A --dump-dom run can never see what happens after
     // a click, so drive the page over the DevTools protocol instead: select the
@@ -367,6 +414,8 @@ try {
         ok(after.includes('已移到回收站：1 个文件'), 'moving a file says so')
         ok(!after.includes('msi9f2'), 'the moved file leaves the list')
         ok(safeCount(after) === 1, 'the safe count follows the list: expected 1, got ' + safeCount(after))
+        ok(/清空回收站之后空间才会真正释放/.test(after), 'the page says the space is not freed until the trash is emptied')
+        ok(/去回收站/.test(after), 'and the hint links to the trash tab')
 
         // A partial move is the normal case in a live Temp folder: one file is
         // already gone. The toast must say why the rest stayed, not just count them.
@@ -418,6 +467,13 @@ try {
     } else {
       console.log('SKIP: clicking needs Node 21+ (WebSocket); set NODE to the bundled v24 to run it')
     }
+    // A review that was stopped part-way leaves some files described and the
+    // rest without a note. Offering "让模型说明" again would re-read (and
+    // re-bill) the finished ones; the button must offer only the rest.
+    const resumeDom = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=disk&resume=1&stop=6000`)
+    const resumeText = resumeDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/继续让模型说明（还剩 1 个）/.test(resumeText), 'a stopped review offers to finish the files without a note')
+    ok(/5 个已经有说明/.test(resumeText), 'and says how many already have one')
   } finally {
     diskServer.kill()
   }

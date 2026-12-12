@@ -11,7 +11,7 @@ import { join, sep } from 'node:path'
 
 const {
   classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots, splitRoots,
-  askBatch, reviewRows,
+  askBatch, reviewRows, ageDays, reviewableRows, unreviewedRows, mergeReviewed,
 } = await import('../lib/disk.js')
 
 const fails = []
@@ -99,7 +99,9 @@ const check = (name, ok, detail) => {
   check('does not follow the symlink', !names.some((n) => n.endsWith('/link.jpg')))
   check('stops before depth 5', !names.some((n) => n.endsWith('/buried.log')))
   check('records node_modules as a folder', out.rows.some((r) => r.dir && r.path.endsWith('node_modules')))
-  check('counts add up', tierCounts(out.rows).safe.count + tierCounts(out.rows).moderate.count + tierCounts(out.rows).danger.count === out.rows.length)
+  const counted = tierCounts(out.rows)
+  const files = out.rows.filter((r) => !r.dir).length
+  check('counts add up over selectable files', counted.safe.count + counted.moderate.count + counted.danger.count === files, files + ' files')
 
   const capped = await scanRoots([root], { maxEntries: 1 })
   check('respects maxEntries', capped.rows.length === 1 && capped.truncated === true)
@@ -115,6 +117,18 @@ const check = (name, ok, detail) => {
   await writeFile(join(exact, 'three.log'), Buffer.alloc(5000))
   const justOver = await scanRoots([exact], { maxEntries: 2 })
   check('one file past the limit still counts as truncated', justOver.rows.length === 2 && justOver.truncated === true)
+
+  // "Look further": a second pass skips what the page already showed and fills
+  // the cap with new files instead of repeating the same ones for ever.
+  const wide = join(root, 'wide')
+  await mkdir(wide, { recursive: true })
+  for (const n of ['a', 'b', 'c', 'd']) await writeFile(join(wide, n + '.log'), Buffer.alloc(5000))
+  const firstBatch = await scanRoots([wide], { maxEntries: 2 })
+  const seen = firstBatch.rows.map((r) => r.path)
+  const secondBatch = await scanRoots([wide], { maxEntries: 2, ignore: seen })
+  check('the next batch lists files the first batch did not', seen.length === 2 && secondBatch.rows.length === 2
+    && secondBatch.rows.every((r) => !seen.includes(r.path)))
+  check('the next batch says it is complete when nothing is left', secondBatch.truncated === false)
 
   const guarded = await scanRoots([join(root, 'nope'), 'C:\\Windows', join(process.env.USERPROFILE || tmpdir(), '.dsh')], {})
   check('missing folders are reported, not fatal', guarded.warnings.some((w) => w.reason === 'not found'))
@@ -299,6 +313,61 @@ if (typeof AbortController !== 'function') {
   } finally {
     if (prev === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prev
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
+// A folder row used to show an invented age, and the folder itself was handed
+// to the model: tokens spent on a row the page will never let anyone select.
+{
+  const now = Date.UTC(2026, 11, 1)
+  const old = now - 5 * 864e5
+  check('a file five days old is five days old', ageDays({ path: 'a', mtime: old }, now) === 5)
+  check('a folder has no age to show', ageDays({ path: 'd', dir: true, mtime: old }, now) === null)
+  check('a row without a date shows none', ageDays({ path: 'b', mtime: 0 }, now) === null)
+  const input = [{ key: 'f1', path: 'f1' }, { key: 'd1', path: 'd1', dir: true }, { key: 'f2', path: 'f2' }]
+  const sendable = reviewableRows(input)
+  check('the model is only asked about files', sendable.length === 2 && sendable.every((r) => !r.dir))
+  const answers = [{ key: 'f1', note: 'x', reviewed: true }, { key: 'f2', note: 'y', reviewed: true }]
+  const merged = mergeReviewed(input, answers)
+  check('answers land back on their rows, folders untouched', merged.map((r) => r.note || '').join(',') === 'x,,y' && merged[1].dir === true)
+}
+
+// A root that names a file is not a folder: it used to be dropped without a
+// word, so the page looked empty instead of saying the path was wrong.
+{
+  const base = await mkdtemp(join(tmpdir(), 'dsh-sweeper-rootfile-'))
+  try {
+    const file = join(base, 'not-a-folder.txt')
+    await writeFile(file, 'x'.repeat(9000))
+    const out = await scanRoots([file], { maxEntries: 10 })
+    check('a file given as a folder is not scanned', out.rows.length === 0, out.rows.map((r) => r.path).join(','))
+    check('and the page is told why', out.warnings.some((w) => /not a folder/i.test(String(w && w.reason))), JSON.stringify(out.warnings))
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
+// The section headers promise what can be selected, and the list exists to
+// find the space: folders must not be counted, and the biggest file leads.
+{
+  const counts = tierCounts([
+    { tier: 'safe', size: 100 },
+    { tier: 'safe', size: 900, dir: true },
+    { tier: 'moderate', size: 0 },
+  ])
+  check('folders are not counted as selectable files', counts.safe.count === 1 && counts.safe.bytes === 100, JSON.stringify(counts.safe))
+  const open = [{ key: 'a', path: 'a', reviewed: true }, { key: 'b', path: 'b' }, { key: 'd', path: 'd', dir: true }]
+  const todo = unreviewedRows(open)
+  check('only files without a note are asked again', todo.length === 1 && todo[0].key === 'b')
+
+  const base = await mkdtemp(join(tmpdir(), 'dsh-sweeper-order-'))
+  try {
+    const files = [['small.log', 5000], ['big.log', 40000], ['mid.log', 12000]]
+    for (const [name, size] of files) await writeFile(join(base, name), 'x'.repeat(size))
+    const out = await scanRoots([base], { maxEntries: 10 })
+    check('the list is biggest-first', out.rows.length === 3 && out.rows[0].size === 40000 && out.rows[2].size === 5000, out.rows.map((r) => r.size).join(','))
+  } finally {
     await rm(base, { recursive: true, force: true })
   }
 }

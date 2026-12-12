@@ -858,3 +858,15 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 修法：在页签里取一次 `reviewError = humanReason(job.errors[0])`，失败分支用它（空时回退「未知错误」），部分失败分支拼成「N 批没有拿到回答（原因），这些条仍按规则分档」。
 - 验证：回放服务器新增 `DISK_STATE=reviewFailed`（`/disk/status` 返回 `review.state='failed'`、`job.errors=['the host llm service is not available']`）。`test/browser/check.mjs` 起一个专用回放服务器断言：页面出现「上次分析失败：宿主没有提供模型服务」、「3 批没有拿到回答（宿主没有提供模型服务」，且页面里不再出现英文原句。反向：撤掉修复后，三条断言全部变红。
 
+## 磁盘：超过 600 项时能继续往后看
+
+- 触发：真实 `%TEMP%` 只读扫描一次就返回 600 项、`truncated: true`（`safe 312 项/125032082 B`、`moderate 135 项/194263179 B`、`danger 153 项/94846420 B`，801 ms）。页面当时的提示只有「换更小的目录再扫」，600 项之后的文件没有入口——对装满临时文件的机器来说，这就是「还不能清理」。
+- 修法：`/disk/scan` 接受 `more: true`（同一个目录列表才生效），`scanRoots(roots, { ignore })` 在遍历时跳过 `normKey` 命中的项，忽略后仍按 `maxEntries` 填满这一批；宿主把已列出的 key 记进 `state.disk.seen`，视图回 `seen` 计数。页面在 `truncated` 时给「继续看后面的文件（跳过已看过的）」按钮，点击时把 `more: true` 发回去。
+- 验证：`test/disk.mjs` 新增「下一批列出第一批没有的文件」「没有剩余时不再标记截断」；回放服务器新增 `DISK_MORE=1`（首批 `truncated: true`、`seen: 4`，`more` 请求返回 `next-1.tmp`/`next-2.log`）；`test/browser/check.mjs` 用 CDP 点这个按钮，断言出现「这一批到 600 项上限了（累计看过 4 项）」「继续看后面的文件」，点完后 `next-1.tmp` 出现且上限提示消失。反向：去掉 `ignore` 过滤后，单元测试与回放断言都变红。
+
+## 磁盘：最大的先列、文件夹不计数、失败后只补没说明的
+
+- 触发（三处，同一轮体检）：① 600 行按遍历顺序排，70 MB 的安装包会被一堆 4 KB 日志埋掉；② 三档标题的「N 项」把「目录·仅展示」也算进去，标题告诉你能清 312 项，全选却只有 311 项；③ 复核被停止或某批失败后，再点「让模型说明」会把已有说明的文件全部重读一遍，按 70 tokens/项 再花一次钱。
+- 修法：`scanRoots` 返回前按 `size` 降序排（`null` 落底）；`tierCounts` 跳过 `row.dir`；`/disk/review` 接受 `resume: true`，用 `unreviewedRows` 只发没有说明的文件，页面在 `review.state !== 'done'` 且还有未说明文件时把按钮换成「继续让模型说明（还剩 N 个）」，并写明「M 个已经有说明」。
+- 验证：`test/disk.mjs` 新增「folders are not counted as selectable files」「only files without a note are asked again」「the list is biggest-first」（真实目录 5/12/40 KB 三个文件）；回放服务器新增 `RESUME=1`（`review.state: cancelled`、`total 6`、`reviewed 5`），`test/browser/check.mjs` 断言页面出现「继续让模型说明（还剩 1 个）」「5 个已经有说明」。反向：把 `resume` 分支去掉后浏览器断言变红；把 `tierCounts` 的 `row.dir` 跳过去掉后单元测试变红。
+- 结果（2026-12-12，v1.7.16 未发布工作区）：`test/disk.mjs` 全绿（含更新后的「counts add up over selectable files」）；`test/messages.mjs` 89/89；`test/browser/check.mjs` 全 PASS（含新增两条）；`scripts/preflight.mjs` 通过（9 lib + 9 test）。

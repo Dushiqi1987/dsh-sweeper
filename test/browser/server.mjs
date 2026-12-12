@@ -15,6 +15,9 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 let STALE = process.env.STALE || ''
 let START_STALE = process.env.START_STALE === '1'
 let REVIEW_STALE = process.env.REVIEW_STALE === '1'
+// A stopped review leaves notes on some files and nothing on the rest; the
+// page should offer to finish the rest instead of re-reading everything.
+let RESUME = process.env.RESUME === '1'
 // ?keepJob=1: the host still holds a finished pass, and the page must adopt it
 // on mount instead of showing an empty tab.
 let KEEP_JOB = process.env.KEEP_JOB === '1'
@@ -145,16 +148,35 @@ const DISK_ROWS = [
   { key: 'disk:c:\\users\\me\\downloads\\合同扫描件.pdf', path: 'C:\\Users\\me\\Downloads\\合同扫描件.pdf', size: 2097152, mtime: T(400), ageDays: 400, tier: 'danger', ruleTier: 'danger', note: '看起来是签过的合同，删了找不回来', reason: '', reviewed: true, dir: false, deletable: true },
 ]
 const DISK_TIERS = { safe: { count: 2, bytes: 73400320 + 512000 }, moderate: { count: 2, bytes: 214748364 + 5242880 }, danger: { count: 1, bytes: 2097152 } }
+// A real Temp folder holds hundreds of files. `DISK_CROWD=200` appends that
+// many safe rows so the layout can be checked the way a user meets it, not
+// with the seven-row demo above.
+const DISK_CROWD = Math.max(0, Number(process.env.DISK_CROWD) || 0)
+const CROWD_ROWS = Array.from({ length: DISK_CROWD }, (_, i) => ({
+  key: 'disk:c:\\\\users\\\\me\\\\appdata\\\\local\\\\temp\\\\crowd-' + i + '.tmp',
+  path: 'C:\\\\Users\\\\me\\\\AppData\\\\Local\\\\Temp\\\\crowd-' + i + '.tmp',
+  size: 4096 + i * 512, mtime: T(20), ageDays: 20, tier: 'safe', ruleTier: 'safe',
+  note: '', reason: '', reviewed: false, dir: false, deletable: true,
+}))
 let DISK_REVIEWING = process.env.DISK_REVIEWING === '1'
+// `DISK_MORE=1`: the first pass stops at the cap, and "look further" brings a
+// second page of files — the state a full Temp folder really produces.
+const MORE_ROWS = [
+  { key: 'disk:c:\\users\\me\\appdata\\local\\temp\\next-1.tmp', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\next-1.tmp', size: 9216, mtime: T(15), ageDays: 15, tier: 'safe', ruleTier: 'safe', note: '第二页里的临时文件', reason: '', reviewed: true, dir: false, deletable: true },
+  { key: 'disk:c:\\users\\me\\appdata\\local\\temp\\next-2.log', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\next-2.log', size: 64000, mtime: T(22), ageDays: 22, tier: 'moderate', ruleTier: 'moderate', note: '第二页里的旧日志', reason: '', reviewed: true, dir: false, deletable: true },
+]
 const diskView = () => ({
   token: 'disk-replay-token',
   scannedAt: Date.now() - 120000,
   roots: [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 'C:\\Users\\me\\Downloads' }, { path: 'C:\\Users\\me\\Desktop\\old-project' }, { path: 'D:\\archive' }],
-  rows: DISK_ROWS,
+  rows: DISK_ROWS.concat(CROWD_ROWS),
   warnings: [{ path: 'D:\\gone', reason: 'not found' }, { path: 'E:\\extra', reason: 'only the first four folders are scanned' }],
-  tiers: DISK_TIERS,
-  truncated: false,
-  review: { state: 'done', ms: 8200, total: 5, reviewed: 5, changed: 3, failed: 0, usage: { inputTokens: 2100, outputTokens: 480, totalTokens: 2580 } },
+  tiers: { safe: { count: 2 + CROWD_ROWS.length, bytes: 73400320 + 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
+  truncated: process.env.DISK_MORE === '1',
+  seen: process.env.DISK_MORE === '1' ? 4 : 0,
+  review: RESUME
+    ? { state: 'cancelled', ms: 6100, total: 6, reviewed: 5, changed: 3, failed: 0, usage: { inputTokens: 1800, outputTokens: 400, totalTokens: 2200 } }
+    : { state: 'done', ms: 8200, total: 5, reviewed: 5, changed: 3, failed: 0, usage: { inputTokens: 2100, outputTokens: 480, totalTokens: 2580 } },
   job: null,
 })
 
@@ -191,6 +213,7 @@ const server = http.createServer(async (req, res) => {
     // read from the document request that carries the test parameters.
     if (url.searchParams.get('startStale') === '1') START_STALE = true
     if (url.searchParams.get('reviewStale') === '1') REVIEW_STALE = true
+    if (url.searchParams.get('resume') === '1') RESUME = true
     if (url.searchParams.get('keepJob') === '1') KEEP_JOB = true
     if (url.searchParams.get('keepJob') === '0') KEEP_JOB = false
     try {
@@ -324,6 +347,17 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/plugins/dsh-sweeper/disk/scan' && req.method === 'POST') {
     DISK_REVIEWING = false
+    if (process.env.DISK_MORE === '1') {
+      const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
+      if (body && body.more === true) {
+        return json(res, 200, {
+          ...diskView(), rows: MORE_ROWS,
+          tiers: { safe: { count: 1, bytes: 9216 }, moderate: { count: 1, bytes: 64000 }, danger: { count: 0, bytes: 0 } },
+          truncated: false, seen: 6, ms: 420,
+        })
+      }
+      return json(res, 200, { ...diskView(), ms: 900 })
+    }
     return json(res, 200, { ...diskView(), ms: 900 })
   }
   if (p === '/plugins/dsh-sweeper/disk/status') {

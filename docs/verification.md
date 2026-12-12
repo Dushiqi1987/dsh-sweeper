@@ -844,3 +844,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 验证：`test/browser/check.mjs` 新增一段 DevTools 协议驱动的真实点击：选中第一行 → 点「移到回收站」→ 确认弹窗 → 等提示出现，然后读回页面文字，断言「随便删」从 `2 项` 变成 `1 项`、被移走的文件名不再出现。该段只在 `WebSocket` 与 `fetch` 都可用时运行（本机用内置 Node v24.21.0），Node 14/20 上打印 SKIP 并继续其余断言。反向：先跑未修版本，最后一条断言红（`expected 1, got 2`），其余 19 条绿；改完后 20 条全绿。
 - 备注：这次同时确认了 Node 版本差异——系统 PATH 的 node 是 v14.21.3（无 `fetch`/`WebSocket`），内置运行时目录里是 v24.21.0，交互测试必须用后者跑。
 
+### 115. "1 个被跳过" did not say why it was skipped
+
+- 现象：在磁盘清理页选中几个文件移到回收站，若其中一部分因为「扫描之后文件变了」「文件已经不在了」被跳过，提示只写「已移到回收站：4 个文件，1 个被跳过」——没有任何原因。用户分不清这是插件的安全保护还是坏了；而完全失败时（一个都没移动）反而是会写原因的，两条路径说法不一致。
+- 根因：`lib/client.js` 的 `doDiskClean` 只在 `moved === 0` 分支拼了 `humanReason(res.refused[0].reason)`；部分成功分支只拼了数量。
+- 修法：抽出 `whyRefused`，两个分支共用：「N 个被跳过（<中文原因>）」；多于一个时在原因后加「等」。语气也改成 `warn`，与「有东西没做成」一致。
+- 验证：回放服务器新增 `DISK_STATE=refuse` 模式（`test/browser/server.mjs`），`/disk/delete` 返回「移动 1 个 + 跳过 1 个（the file changed after the scan）」。`test/browser/check.mjs` 起第二个回放服务器（PORT+7）并走一遍真实点击，断言提示里既有「已移到回收站：1 个文件」也有「1 个被跳过（扫描之后这个文件变了…」。反向：未修版本该断言红，实际文案是「已移到回收站：1 个文件，1 个被跳过」；修完 22 条全绿。
+

@@ -851,3 +851,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 修法：抽出 `whyRefused`，两个分支共用：「N 个被跳过（<中文原因>）」；多于一个时在原因后加「等」。语气也改成 `warn`，与「有东西没做成」一致。
 - 验证：回放服务器新增 `DISK_STATE=refuse` 模式（`test/browser/server.mjs`），`/disk/delete` 返回「移动 1 个 + 跳过 1 个（the file changed after the scan）」。`test/browser/check.mjs` 起第二个回放服务器（PORT+7）并走一遍真实点击，断言提示里既有「已移到回收站：1 个文件」也有「1 个被跳过（扫描之后这个文件变了…」。反向：未修版本该断言红，实际文案是「已移到回收站：1 个文件，1 个被跳过」；修完 22 条全绿。
 
+### 116. A failed disk review printed the host's English error
+
+- 现象：点「让模型说明」，宿主没有模型服务（或调用超时、模型网关报错）时，卡片写「上次分析失败：the host llm service is not available」——半句英文；而「N 批没有拿到回答」那一行干脆只有数量，没有任何原因。
+- 根因：`lib/client.js` 的失败分支直接拼 `job.errors[0]`，没有走 `humanReason`（REASONS 表里其实早就有这句话的中文）；部分失败那一行只拼了 `disk.review.failed`。
+- 修法：在页签里取一次 `reviewError = humanReason(job.errors[0])`，失败分支用它（空时回退「未知错误」），部分失败分支拼成「N 批没有拿到回答（原因），这些条仍按规则分档」。
+- 验证：回放服务器新增 `DISK_STATE=reviewFailed`（`/disk/status` 返回 `review.state='failed'`、`job.errors=['the host llm service is not available']`）。`test/browser/check.mjs` 起一个专用回放服务器断言：页面出现「上次分析失败：宿主没有提供模型服务」、「3 批没有拿到回答（宿主没有提供模型服务」，且页面里不再出现英文原句。反向：撤掉修复后，三条断言全部变红。
+

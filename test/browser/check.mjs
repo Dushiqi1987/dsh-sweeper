@@ -295,6 +295,26 @@ try {
     ok(/一次最多扫描 4 个目录，想加新的先移除一个/.test(diskText), 'the four-folder limit is stated, not silent')
     ok(/E:\\extra（一次最多扫描 4 个目录，这个没有扫）/.test(diskText), 'a fifth folder is reported as skipped, not dropped')
 
+    // A failed review used to print the host's raw English error, and the
+    // "N 批没有拿到回答" line printed no reason at all.
+    const revFailServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+      env: { ...process.env, PORT: String(PORT + 8), DISK_STATE: 'reviewFailed' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let revFailReady = false
+    revFailServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) revFailReady = true })
+    try {
+      for (let i = 0; i < 50 && !revFailReady; i++) await wait(100)
+      if (!revFailReady) throw new Error('failed-review replay server did not start')
+      const revFailDom = await dumpDom(`http://127.0.0.1:${PORT + 8}/?mode=disk&stop=6000`)
+      const revFailText = revFailDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+      ok(/上次分析失败：宿主没有提供模型服务/.test(revFailText), 'a failed review explains itself in Chinese, not the host error string')
+      ok(/3 批没有拿到回答（宿主没有提供模型服务/.test(revFailText), 'batches without an answer also say why')
+      ok(!/the host llm service is not available/.test(revFailText), 'the raw English error never reaches the page')
+    } finally {
+      revFailServer.kill()
+    }
+
     // Deleting is the one action the user takes on this page that changes the
     // counts above the list. A --dump-dom run can never see what happens after
     // a click, so drive the page over the DevTools protocol instead: select the

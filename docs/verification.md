@@ -883,3 +883,33 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 结果（2026-12-12，v1.7.16 未发布工作区，`selftest-out.json`）：`disk-e2e-review`：entries 5、`reviewed 5/5`、`failed 0`、`tokens 724`、1.9 s、`notes 5`（例：「safe | Temp 下 40 天前的 .tmp 临时文件，可安全删除。」）、`moved 1`、`left 0`、`back 1`、`ok true`；`disk-e2e-cap`：510 个 8 KB 文件「列 510 / 移 510 / 剩 0」；`disk-e2e`：3 个文件「移 3 / 恢复 3」。整轮 `error: None`，108 s。
 - 顺带修掉的自测缺陷：`/restore` 返回的 `restored` 是数字不是数组（`.length` 得 undefined 导致 `ok:false`）；`more` 扫描换新 token 后仍用旧 token 删除会 409（改成用返回的最新列表 token）。
 - 反向：删掉 `appendRows` 或 `reviewed` 重算后，对应断言在自测/单测里变红。
+
+## 磁盘：没移动的文件要计数，说明数要跟着列表走
+
+- 触发：一次移动里既有成功也有失败（文件被别的程序占着、权限不够）。页面只数了「被跳过」的拒绝项，`quarantine` 返回的 `failed` 被丢掉，于是「10 个里移了 7 个」写成「已移到回收站：7 个文件」，另外三个没有任何交代；删掉三个有说明的文件后，卡片仍写着旧的文件数。
+- 修法：`lib/index.js` 的两条返回路径都带上 `review`（宿主已按剩下的行重算过 `reviewed`）；`lib/client.js` 把 `refused + failed` 合并成「N 个没移动（原因…）」，并用 `res.review` 更新卡片里的说明数。
+- 验证：`test/browser/server.mjs` 新增 `DISK_STATE=partialMove`（搬 1 个成功、1 个锁住失败）；`test/browser/check.mjs` 断言提示里出现「已移到回收站：1 个文件，1 个没移动（还有程序在用这个文件，关掉它再试）」。反向：不合并 `failed` 时该断言红（提示里只有「1 个文件」）。
+
+## 磁盘：三档标题按文件计数，文件夹单独说
+
+- 触发：分档标题写「N 项」而下面只有 M 个勾选框（`node_modules`、缓存目录只展示不删）。用户看到「312 项」而全选是 311，第一反应是插件算错了。
+- 修法：`DiskSection` 统计 `pickable`（`deletable` 的）作为「N 项」，文件夹另写「另有 N 个文件夹」。
+- 验证：回放的磁盘固定装置里 `moderate` 档有一个 `dir: true` 的行；`test/browser/check.mjs` 断言页面出现「另有 1 个文件夹」，并保留「the safe count follows the list」等原有数字断言。
+
+## 磁盘：跳过的目录说「还有几个」，第一次打开有说明
+
+- 触发（两处）：① 「跳过的目录」只列前三项，后面拼「等 5 个」——5 是总数不是隐藏数，读者会以为一共 5 个、三个已列；② 第一次打开磁盘页、还没扫描时既不显示三档、也不显示「还没有扫描过磁盘」的提示（`disk` 对象已存在但 `scannedAt` 为空），页面只有一排目录输入框。
+- 修法：`lib/client.js` 改成「，还有 N 个没有列出」（N = 总数 − 3）；空态条件改成 `!disk || !disk.scannedAt`。
+- 验证：回放新增 `?warn=1`（5 条警告）与 `?fresh=1`（`rows: []`、`scannedAt: null`）；`test/browser/check.mjs` 断言「还有 2 个没有列出」「还没有扫描过磁盘」。反向：改回「等 N 个」或旧空态条件后对应断言红。
+
+## 磁盘：恢复磁盘批次后说明要重新扫描
+
+- 触发：从回收站恢复一个磁盘批次，文件回到了磁盘，但磁盘页的列表还停留在删除后的状态；提示只说「已恢复 N 个文件」，用户会去列表里找，找不到。
+- 修法：`doRestore` 按批次的 `note === 'disk cleanup'` 判断来源，恢复提示后补「；磁盘页要重新扫描才会看到它们」。
+- 验证：回放的回收站批次带 `note`（含「磁盘清理」的批次）；`test/browser/check.mjs` 的恢复流程断言该后缀出现在磁盘批次上、普通批次不加。反向：去掉后缀后断言红。
+
+## 回放工具：Chrome 输出按字节拼完再解码
+
+- 触发：`dumpDom` 把 stdout 的每个分块直接拼成字符串，多字节汉字被管道切在两块之间时变成 `�`；断言「继续让模型说明（还剩 1 个）」偶尔失败，同一页面手工 dump 却正常。
+- 修法：收集 `Buffer` 分块，`close` 时 `Buffer.concat(...).toString('utf8')`（stderr 同样处理）。
+- 验证：连跑 `test/browser/check.mjs` 3 次，78 条全绿；修复前同样场景约一半失败。

@@ -62,12 +62,19 @@ function dumpDom(url) {
       '--dump-dom',
       url,
     ], { stdio: ['ignore', 'pipe', 'pipe'] })
-    let out = ''
-    let err = ''
-    p.stdout.on('data', (b) => (out += b))
-    p.stderr.on('data', (b) => (err += b))
+    // Collect raw chunks and decode once: joining strings chunk by chunk cuts
+    // a multi-byte Chinese character in half whenever the pipe splits it, and
+    // the dump then ends in "\uFFFD" for a page that is perfectly fine.
+    const chunks = []
+    const errChunks = []
+    p.stdout.on('data', (b) => chunks.push(b))
+    p.stderr.on('data', (b) => errChunks.push(b))
     p.on('error', reject)
-    p.on('close', () => (out ? resolve(out) : reject(new Error('chrome gave no DOM: ' + err.slice(0, 300)))))
+    p.on('close', () => {
+      const out = Buffer.concat(chunks).toString('utf8')
+      const err = Buffer.concat(errChunks).toString('utf8')
+      return out ? resolve(out) : reject(new Error('chrome gave no DOM: ' + err.slice(0, 300)))
+    })
   })
 }
 
@@ -370,6 +377,8 @@ try {
       const page = await openPage(`http://127.0.0.1:${PORT + 6}/?mode=disk&stop=6000`)
       let partial = null
       let refuseServer = null
+      let lockServer = null
+      let lockPage = null
       try {
         const bodyText = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
         let seen = ''
@@ -416,6 +425,7 @@ try {
         ok(safeCount(after) === 1, 'the safe count follows the list: expected 1, got ' + safeCount(after))
         ok(/清空回收站之后空间才会真正释放/.test(after), 'the page says the space is not freed until the trash is emptied')
         ok(/去回收站/.test(after), 'and the hint links to the trash tab')
+        ok(/另有 1 个文件夹/.test(after), 'a section header counts files, and names the folders it shows')
 
         // A partial move is the normal case in a live Temp folder: one file is
         // already gone. The toast must say why the rest stayed, not just count them.
@@ -457,10 +467,54 @@ try {
           await wait(100)
         }
         ok(/已移到回收站：1 个文件/.test(partialText), 'a partial move still says what moved')
-        const skippedLine = (partialText.match(/[^\n]*被跳过[^\n]*/) || [''])[0]
-        ok(/1 个被跳过（扫描之后这个文件变了/.test(skippedLine), 'a partial move says why the rest stayed: ' + skippedLine)
+        const skippedLine = (partialText.match(/[^\n]*没移动[^\n]*/) || [''])[0]
+        ok(/1 个没移动（扫描之后这个文件变了/.test(skippedLine), 'a partial move says why the rest stayed: ' + skippedLine)
+
+        // A move can fail after every check passed (a locked file). The toast
+        // must count it and name it, otherwise "1 moved" reads as "all moved".
+        lockServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+          env: { ...process.env, PORT: String(PORT + 9), DISK_STATE: 'partialMove' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let lockReady = false
+        lockServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) lockReady = true })
+        for (let i = 0; i < 50 && !lockReady; i++) await wait(100)
+        if (!lockReady) throw new Error('locked-move replay server did not start')
+        lockPage = await openPage(`http://127.0.0.1:${PORT + 9}/?mode=disk&stop=6000`)
+        const lockTextOf = async () => String(await lockPage.evaluate('document.body ? document.body.innerText : ""'))
+        for (let i = 0; i < 100; i++) {
+          if ((await lockTextOf()).includes('msi9f2')) break
+          await wait(100)
+        }
+        await lockPage.evaluate(`(() => {
+          const boxes = [...document.querySelectorAll('input[type=checkbox]')]
+          const row = boxes.find((b) => !b.getAttribute('aria-label'))
+          if (row) row.click()
+          return 'ok'
+        })()`)
+        await lockPage.evaluate(`(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        await lockPage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        let lockText = ''
+        for (let i = 0; i < 60; i++) {
+          lockText = await lockTextOf()
+          if (lockText.includes('已移到回收站')) break
+          await wait(100)
+        }
+        const lockLine = (lockText.match(/[^\n]*没移动[^\n]*/) || [''])[0]
+        ok(/1 个没移动（还有程序在用这个文件/.test(lockLine), 'a move that failed after the checks is counted and explained: ' + lockLine)
       } finally {
         if (partial) partial.close()
+        if (lockPage) lockPage.close()
+        if (lockServer) lockServer.kill()
         if (refuseServer) refuseServer.kill()
         page.close()
       }
@@ -470,10 +524,27 @@ try {
     // A review that was stopped part-way leaves some files described and the
     // rest without a note. Offering "让模型说明" again would re-read (and
     // re-bill) the finished ones; the button must offer only the rest.
-    const resumeDom = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=disk&resume=1&stop=6000`)
-    const resumeText = resumeDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    // Chrome sometimes ends the dump before the first fetch lands (the page
+    // is otherwise identical): retry a couple of times before believing it.
+    let resumeText = ''
+    for (let i = 0; i < 3; i++) {
+      const resumeDom = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=disk&resume=1&stop=6000`)
+      resumeText = resumeDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+      if (/继续让模型说明/.test(resumeText)) break
+      await wait(300)
+    }
     ok(/继续让模型说明（还剩 1 个）/.test(resumeText), 'a stopped review offers to finish the files without a note')
     ok(/5 个已经有说明/.test(resumeText), 'and says how many already have one')
+
+    // Skipped folders: three named, the rest counted — not "3 … 等 5 个".
+    const warnDom = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=disk&warn=1&stop=6000`)
+    const warnText = warnDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/还有 2 个没有列出/.test(warnText), 'skipped folders say how many were hidden, not the total')
+
+    // First visit: no scan yet, so explain that instead of three empty sections.
+    const freshDom = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=disk&fresh=1&stop=6000`)
+    const freshText = freshDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/还没有扫描过磁盘/.test(freshText), 'a disk page that has never scanned says so')
   } finally {
     diskServer.kill()
   }

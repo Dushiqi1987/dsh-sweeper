@@ -11,7 +11,7 @@ import { join, sep } from 'node:path'
 
 const {
   classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots, splitRoots,
-  askBatch, reviewRows, ageDays, reviewableRows, unreviewedRows, mergeReviewed,
+  askBatch, reviewRows, ageDays, reviewableRows, unreviewedRows, appendRows, mergeReviewed,
 } = await import('../lib/disk.js')
 
 const fails = []
@@ -358,6 +358,11 @@ if (typeof AbortController !== 'function') {
   ])
   check('folders are not counted as selectable files', counts.safe.count === 1 && counts.safe.bytes === 100, JSON.stringify(counts.safe))
   const open = [{ key: 'a', path: 'a', reviewed: true }, { key: 'b', path: 'b' }, { key: 'd', path: 'd', dir: true }]
+  const first = [{ key: 'a', path: 'a', size: 10, reviewed: true, note: 'x' }, { key: 'b', path: 'b', size: 30 }]
+  const second = [{ key: 'b', path: 'b', size: 30 }, { key: 'c', path: 'c', size: 20 }]
+  const joined = appendRows(first, second)
+  check('a later batch is added, not swapped in', joined.length === 3 && joined[0].key === 'b', joined.map((r) => r.key).join(','))
+  check('adding the same file twice keeps one row and its note', joined.filter((r) => r.key === 'b').length === 1 && first[0].note === 'x')
   const todo = unreviewedRows(open)
   check('only files without a note are asked again', todo.length === 1 && todo[0].key === 'b')
 

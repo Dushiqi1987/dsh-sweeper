@@ -870,3 +870,16 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 修法：`scanRoots` 返回前按 `size` 降序排（`null` 落底）；`tierCounts` 跳过 `row.dir`；`/disk/review` 接受 `resume: true`，用 `unreviewedRows` 只发没有说明的文件，页面在 `review.state !== 'done'` 且还有未说明文件时把按钮换成「继续让模型说明（还剩 N 个）」，并写明「M 个已经有说明」。
 - 验证：`test/disk.mjs` 新增「folders are not counted as selectable files」「only files without a note are asked again」「the list is biggest-first」（真实目录 5/12/40 KB 三个文件）；回放服务器新增 `RESUME=1`（`review.state: cancelled`、`total 6`、`reviewed 5`），`test/browser/check.mjs` 断言页面出现「继续让模型说明（还剩 1 个）」「5 个已经有说明」。反向：把 `resume` 分支去掉后浏览器断言变红；把 `tierCounts` 的 `row.dir` 跳过去掉后单元测试变红。
 - 结果（2026-12-12，v1.7.16 未发布工作区）：`test/disk.mjs` 全绿（含更新后的「counts add up over selectable files」）；`test/messages.mjs` 89/89；`test/browser/check.mjs` 全 PASS（含新增两条）；`scripts/preflight.mjs` 通过（9 lib + 9 test）。
+
+## 磁盘：继续看不会把上一批挤出列表
+
+- 触发（自测里撞到的真问题）：「继续看后面的文件」用新一批**替换** `state.disk.rows`，而页面还写着「累计看过 N 项」。上一批里没删的文件从此既不在列表里，也不会再被后面的批次列出来；用户只能整体重扫。
+- 修法：`lib/disk.js` 新增 `appendRows(existing, fresh)`（按 `key` 去重、按体积降序）；`/disk/scan` 在 `more: true` 时把新一批并入已有列表；`/disk/delete` 之后把 `state.disk.review.reviewed` 重算为现存行里已有说明的数量；客户端的「继续让模型说明」不再要求 `disk.review` 存在，只要「有说明的 < 全部文件」就出现，避免「一批已说明 + 一批新加入」时把旧的再读一遍。
+- 验证：真实宿主自测里，3 个文件的目录再发一次 `more: true`，`moreKept = 3`、无重复、`moreOk = true`；`test/disk.mjs` 新增「a later batch is added, not swapped in」「adding the same file twice keeps one row and its note」。反向：把 `appendRows` 换回 `mapped` 后，自测的 `moreOk` 变 false（`moreKept` 只剩 0）。
+
+## 磁盘：宿主内端到端（扫描 → 模型说明 → 回收站 → 恢复）
+
+- 目的：用户说「貌似还不能清理」。回放与单元测试都绕过了真实宿主，所以把整条链写进自测：`runDiskReviewSelfTest` 在 `joinTmp('dsh-sweeper-e2e-review')` 建 5 个 48 KB、40 天前的文件（`.tmp/.log/.zip/.jpg/.txt`），走 `/disk/scan` → `/disk/review`（202）→ 每 1.5 s 轮询 `/disk/status` → 删除 1 个（批次 `mxk…`）→ `/restore`。
+- 结果（2026-12-12，v1.7.16 未发布工作区，`selftest-out.json`）：`disk-e2e-review`：entries 5、`reviewed 5/5`、`failed 0`、`tokens 724`、1.9 s、`notes 5`（例：「safe | Temp 下 40 天前的 .tmp 临时文件，可安全删除。」）、`moved 1`、`left 0`、`back 1`、`ok true`；`disk-e2e-cap`：510 个 8 KB 文件「列 510 / 移 510 / 剩 0」；`disk-e2e`：3 个文件「移 3 / 恢复 3」。整轮 `error: None`，108 s。
+- 顺带修掉的自测缺陷：`/restore` 返回的 `restored` 是数字不是数组（`.length` 得 undefined 导致 `ok:false`）；`more` 扫描换新 token 后仍用旧 token 删除会 409（改成用返回的最新列表 token）。
+- 反向：删掉 `appendRows` 或 `reviewed` 重算后，对应断言在自测/单测里变红。

@@ -294,6 +294,63 @@ try {
     ok(/大小未统计/.test(diskText), 'a folder of unknown size is not shown as 0 B')
     ok(/一次最多扫描 4 个目录，想加新的先移除一个/.test(diskText), 'the four-folder limit is stated, not silent')
     ok(/E:\\extra（一次最多扫描 4 个目录，这个没有扫）/.test(diskText), 'a fifth folder is reported as skipped, not dropped')
+
+    // Deleting is the one action the user takes on this page that changes the
+    // counts above the list. A --dump-dom run can never see what happens after
+    // a click, so drive the page over the DevTools protocol instead: select the
+    // row, move it to the trash, and read the numbers back.
+    if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+      const page = await openPage(`http://127.0.0.1:${PORT + 6}/?mode=disk&stop=6000`)
+      try {
+        const bodyText = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+        let seen = ''
+        for (let i = 0; i < 100; i++) {
+          seen = await bodyText()
+          if (seen.includes('msi9f2')) break
+          await wait(100)
+        }
+        const safeCount = (text) => {
+          const m = /随便删[\s\S]{0,40}?(\d+) 项/.exec(text)
+          return m ? Number(m[1]) : -1
+        }
+        ok(safeCount(seen) === 2, 'the disk tab starts with two safe files in its own count')
+        const picked = await page.evaluate(`(() => {
+          const boxes = [...document.querySelectorAll('input[type=checkbox]')]
+          const rowBox = boxes.find((b) => !b.getAttribute('aria-label'))
+          if (rowBox) { rowBox.click(); return 'ok' }
+          return 'no row checkbox; boxes=' + boxes.length + ' labels=' + boxes.map((b) => b.getAttribute('aria-label')).join(',')
+        })()`)
+        ok(picked === 'ok', 'the row can be selected: ' + picked)
+        const opened = await page.evaluate(`(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (!b) return 'no button'
+          b.click()
+          return 'ok'
+        })()`)
+        ok(opened === 'ok', 'the selection bar offers to move the file: ' + opened)
+        const confirmed = await page.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (!b) return 'no confirm'
+          b.click()
+          return 'ok'
+        })()`)
+        ok(confirmed === 'ok', 'the confirmation dialog can be accepted: ' + confirmed)
+        let after = ''
+        for (let i = 0; i < 60; i++) {
+          after = await bodyText()
+          if (after.includes('已移到回收站')) break
+          await wait(100)
+        }
+        ok(after.includes('已移到回收站：1 个文件'), 'moving a file says so')
+        ok(!after.includes('msi9f2'), 'the moved file leaves the list')
+        ok(safeCount(after) === 1, 'the safe count follows the list: expected 1, got ' + safeCount(after))
+      } finally {
+        page.close()
+      }
+    } else {
+      console.log('SKIP: clicking needs Node 21+ (WebSocket); set NODE to the bundled v24 to run it')
+    }
   } finally {
     diskServer.kill()
   }
@@ -302,6 +359,58 @@ try {
   console.log('FAIL ' + e.message)
 } finally {
   server.kill()
+}
+
+// A live page, so a check can click and then read the state that follows. The
+// DOM dumps below are frozen at load; this is the only way to see an update.
+async function openPage(url) {
+  const profile = path.join(here, '.chrome-cdp-' + process.pid + '-' + Math.random().toString(36).slice(2, 7))
+  const p = spawn(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-sandbox',
+    '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  let wsUrl = ''
+  p.stderr.on('data', (b) => {
+    const m = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+)/.exec(String(b))
+    if (m && !wsUrl) wsUrl = m[1]
+  })
+  for (let i = 0; i < 100 && !wsUrl; i++) await wait(100)
+  if (!wsUrl) throw new Error('chrome did not open a debugging port')
+  const targets = await (await fetch(wsUrl.replace(/^ws:\/\//, 'http://') + '/json/list')).json()
+  const target = targets.find((t) => t.type === 'page')
+  if (!target) throw new Error('chrome has no page target')
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((res, rej) => {
+    ws.addEventListener('open', res, { once: true })
+    ws.addEventListener('error', rej, { once: true })
+  })
+  let seq = 0
+  const pending = new Map()
+  ws.addEventListener('message', (e) => {
+    const d = JSON.parse(String(e.data))
+    const done = pending.get(d.id)
+    if (done) { pending.delete(d.id); done(d) }
+  })
+  const cmd = (method, params) => new Promise((res) => {
+    const id = ++seq
+    pending.set(id, res)
+    ws.send(JSON.stringify({ id, method, params }))
+  })
+  await cmd('Page.enable', {})
+  await cmd('Page.navigate', { url })
+  const evaluate = async (expression) => {
+    const r = await cmd('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    const out = r.result || {}
+    if (out.exceptionDetails) {
+      throw new Error('the page threw: ' + ((out.exceptionDetails.exception && out.exceptionDetails.exception.description) || out.exceptionDetails.text))
+    }
+    return out.result ? out.result.value : undefined
+  }
+  return {
+    evaluate,
+    close() {
+      try { ws.close() } catch { /* already closed */ }
+      try { p.kill() } catch { /* already gone */ }
+    },
+  }
 }
 
 if (fails.length) {

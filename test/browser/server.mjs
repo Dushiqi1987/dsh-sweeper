@@ -347,6 +347,17 @@ const server = http.createServer(async (req, res) => {
     const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
     if (body.token !== 'disk-replay-token') return json(res, 409, { error: 'this disk list is out of date; scan and review again', stale: true })
     if (body.confirmed !== true) return json(res, 400, { error: 'confirmation required' })
+    if (process.env.DISK_STATE === 'refuse') {
+      // One file moved, one skipped because it changed after the scan: the
+      // partial-failure path a user meets when Temp is being written to.
+      return json(res, 200, {
+        moved: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\msi9f2.tmp', size: 73400320 }],
+        failed: [],
+        refused: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\thumbcache_1234.db', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\thumbcache_1234.db', reason: 'the file changed after the scan' }],
+        batch: { id: 'mreplay9-fffffff', count: 1, bytes: 73400320 },
+        tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
+      })
+    }
     return json(res, 200, { moved: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\msi9f2.tmp', size: 73400320 }], failed: [], refused: [], batch: { id: 'mreplay9-eeeeee', count: 1, bytes: 73400320 }, tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger } })
   }
 

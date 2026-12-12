@@ -301,6 +301,8 @@ try {
     // row, move it to the trash, and read the numbers back.
     if (typeof WebSocket === 'function' && typeof fetch === 'function') {
       const page = await openPage(`http://127.0.0.1:${PORT + 6}/?mode=disk&stop=6000`)
+      let partial = null
+      let refuseServer = null
       try {
         const bodyText = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
         let seen = ''
@@ -345,7 +347,52 @@ try {
         ok(after.includes('已移到回收站：1 个文件'), 'moving a file says so')
         ok(!after.includes('msi9f2'), 'the moved file leaves the list')
         ok(safeCount(after) === 1, 'the safe count follows the list: expected 1, got ' + safeCount(after))
+
+        // A partial move is the normal case in a live Temp folder: one file is
+        // already gone. The toast must say why the rest stayed, not just count them.
+        refuseServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+          env: { ...process.env, PORT: String(PORT + 7), DISK_STATE: 'refuse' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let refuseReady = false
+        refuseServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) refuseReady = true })
+        for (let i = 0; i < 50 && !refuseReady; i++) await wait(100)
+        if (!refuseReady) throw new Error('partial replay server did not start')
+        partial = await openPage(`http://127.0.0.1:${PORT + 7}/?mode=disk&stop=6000`)
+        const textOf = async () => String(await partial.evaluate('document.body ? document.body.innerText : ""'))
+        for (let i = 0; i < 100; i++) {
+          if ((await textOf()).includes('msi9f2')) break
+          await wait(100)
+        }
+        await partial.evaluate(`(() => {
+          const boxes = [...document.querySelectorAll('input[type=checkbox]')]
+          const row = boxes.find((b) => !b.getAttribute('aria-label'))
+          if (row) row.click()
+          return 'ok'
+        })()`)
+        await partial.evaluate(`(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        await partial.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        let partialText = ''
+        for (let i = 0; i < 60; i++) {
+          partialText = await textOf()
+          if (partialText.includes('已移到回收站')) break
+          await wait(100)
+        }
+        ok(/已移到回收站：1 个文件/.test(partialText), 'a partial move still says what moved')
+        const skippedLine = (partialText.match(/[^\n]*被跳过[^\n]*/) || [''])[0]
+        ok(/1 个被跳过（扫描之后这个文件变了/.test(skippedLine), 'a partial move says why the rest stayed: ' + skippedLine)
       } finally {
+        if (partial) partial.close()
+        if (refuseServer) refuseServer.kill()
         page.close()
       }
     } else {

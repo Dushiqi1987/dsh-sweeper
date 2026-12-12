@@ -835,3 +835,12 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 修法：`lib/deep.js` 新增 `uniqueRejected(list)`——按 `path + reason` 去重、保留首次出现顺序；同一路径不同原因算两次不同的拒绝，仍然保留。`deepView()` 发布前用它合并两处来源。
 - 验证：`test/deep.mjs` 造两条拒绝、各记两遍（模拟会话行 + 累计量），断言合并后剩 2 条且顺序不变；同一路径两种原因断言保留 2 条；`undefined` / 空数组返回空。反向：把 `uniqueRejected` 改成原样返回，第一条断言立即红（输出 4 条：同一文件出现两遍），恢复后 `deep pass OK`。同轮离线全套、`harness.js`（ALL STATES OK）与 `check.mjs` 全绿。
 - 补记（v1.7.13）：v1.7.12 发布后宿主自测在 deep 状态这一步报 `uniqueRejected is not defined`——`lib/index.js` 的 `deepView()` 调用了它，但真正的 import 行是 `import { planDeep, runDeep, vetDeepResult, forgetRestored } from './deep.js'`，补丁只改了一个并不存在的单名 import，静默没生效。离线测试只 import `deep.js`，所以全套全绿也抓不到；宿主自测 8 秒内抓到。修法：把 `uniqueRejected` 加进真实 import 行，并在 `test/deep.mjs` 加静态断言（读 `lib/index.js` 源码，要求该名字出现在 `from './deep.js'` 的 import 里），反向（从 import 里删掉）立即红。教训：改 import 时必须对**确切**的 import 行先 assert 再替换，不能先 assert 不相干的另一行。
+
+### 114. The three counts kept counting a file that had just been moved
+
+- 现象：在磁盘清理页选一个文件「移到回收站」，列表里的行消失、提示也出来了，但上方的「随便删 2 项」不会变成 1 项——数字和体积还按删除前的清单算，直到重新扫描或整页刷新，才会显示正确值。
+- 根因：`/disk/delete` 在宿主里移动完文件后重算了三档计数并随响应返回（`lib/index.js` 的 `tiers: diskTierCounts(state.disk.rows)`），但客户端只把响应当作「哪些行该消失」：`setDisk((d) => ({ ...d, rows: d.rows.filter((r) => !gone.has(r.key)) }))`，丢弃了 `tiers`；而页面上的三档统计正是读 `disk.tiers`（`lib/client.js` 的 `Stat` 那段）。列表与统计因此来自两个不同时刻。
+- 修法：`lib/client.js` 的 `doDiskClean` 在过滤行时一并写入 `tiers: res.tiers || d.tiers`。回放服务器 `test/browser/server.mjs` 的 `/disk/delete` 也改成与宿主一致的形状（`moved` 里是带 `key` 的对象，不是字符串），否则回放页永远删不掉行，测试也就看不到真实状态。
+- 验证：`test/browser/check.mjs` 新增一段 DevTools 协议驱动的真实点击：选中第一行 → 点「移到回收站」→ 确认弹窗 → 等提示出现，然后读回页面文字，断言「随便删」从 `2 项` 变成 `1 项`、被移走的文件名不再出现。该段只在 `WebSocket` 与 `fetch` 都可用时运行（本机用内置 Node v24.21.0），Node 14/20 上打印 SKIP 并继续其余断言。反向：先跑未修版本，最后一条断言红（`expected 1, got 2`），其余 19 条绿；改完后 20 条全绿。
+- 备注：这次同时确认了 Node 版本差异——系统 PATH 的 node 是 v14.21.3（无 `fetch`/`WebSocket`），内置运行时目录里是 v24.21.0，交互测试必须用后者跑。
+

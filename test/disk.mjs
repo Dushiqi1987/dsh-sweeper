@@ -72,6 +72,30 @@ const check = (name, ok, detail) => {
   check('an out-of-range number is ignored', bad.changed === 0)
 }
 
+// Models decorate their answer lines even when the prompt asks for a bare
+// "#3 S ..." — a bullet, bold, or a "##" heading costs a paid explanation to
+// throw away, so the same number has to survive the decoration.
+{
+  const text = [
+    '- #7 D：崩溃转储，删了可能丢诊断信息。',
+    '**#8** S 安装包残留，可以删。',
+    '## 9 M 旧照片，看你要不要。',
+    '#10、S 临时文件，可以删。',
+    '# 11 S 空日志，可以删。',
+    '#12 S',
+    '这里有 13 个文件',
+  ].join('\n')
+  const parsed = parseDiskReply(text)
+  const by = new Map(parsed.map((p) => [p.index, p]))
+  check('a bulleted answer is kept', !!by.get(7) && by.get(7).letter === 'D')
+  check('a bolded number is kept', !!by.get(8) && by.get(8).note === '安装包残留，可以删。')
+  check('a heading-style answer is kept', !!by.get(9) && by.get(9).letter === 'M')
+  check('a 、 separator is accepted', !!by.get(10))
+  check('a space after the number sign is accepted', !!by.get(11))
+  check('an answer with no sentence is still dropped', !by.get(12))
+  check('prose numbers are not mistaken for answers', parsed.length === 5, JSON.stringify(parsed.map((p) => p.index)))
+}
+
 // ── prompt ─────────────────────────────────────────────────────────────────
 {
   const prompt = buildPrompt([{ path: 'C:\\a\\b.log', size: 2048, mtime: Date.now() }], 30)

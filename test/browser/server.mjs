@@ -366,6 +366,9 @@ const server = http.createServer(async (req, res) => {
       if (body && body.more === true) {
         return json(res, 200, {
           ...diskView(), rows: MORE_ROWS,
+          // The host forgets the review summary when it rebuilds the list; the
+          // page must not let the token bill disappear with it.
+          review: null,
           tiers: { safe: { count: 1, bytes: 9216 }, moderate: { count: 1, bytes: 64000 }, danger: { count: 0, bytes: 0 } },
           truncated: false, seen: 6, ms: 420,
         })

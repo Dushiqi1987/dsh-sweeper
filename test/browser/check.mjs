@@ -396,6 +396,7 @@ try {
           await wait(100)
         }
         ok(/这一批到 600 项上限了（累计看过 4 项）/.test(first), 'a capped batch says how many files were already shown')
+        ok(/这次用了 2,580 tokens/.test(first), 'and what the review cost is on screen before going further')
         ok(/继续看后面的文件/.test(first), 'and offers to look further instead of stopping')
         const picked = await morePage.evaluate("(() => { const b = document.querySelector('input[type=checkbox]'); if (!b) return false; b.click(); return true })()")
         ok(picked === true, 'a row can be selected before looking further')
@@ -415,6 +416,7 @@ try {
         }
         ok(/next-1\.tmp/.test(after), 'looking further lists files the first pass did not')
         ok(!/600 项上限/.test(after), 'the cap note goes away when the folder is exhausted')
+        ok(/这次用了 2,580 tokens/.test(after), 'the token bill survives the second page instead of vanishing')
       } finally {
         morePage.close()
         moreServer.kill()

@@ -303,6 +303,57 @@ try {
     ok(/一次最多扫描 4 个目录，想加新的先移除一个/.test(diskText), 'the four-folder limit is stated, not silent')
     ok(/E:\\extra（一次最多扫描 4 个目录，这个没有扫）/.test(diskText), 'a fifth folder is reported as skipped, not dropped')
 
+    // "用默认目录" on a page with no folders: the button knows the defaults,
+    // so it must not answer "先添加至少一个目录" and do nothing.
+    const emptyServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+      env: { ...process.env, PORT: String(PORT + 11), DISK_EMPTY: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let emptyReady = false
+    emptyServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) emptyReady = true })
+    let emptyPage = null
+    try {
+      for (let i = 0; i < 50 && !emptyReady; i++) await wait(100)
+      if (!emptyReady) throw new Error('empty disk replay server did not start')
+      emptyPage = await openPage(`http://127.0.0.1:${PORT + 11}/?mode=disk&stop=6000`)
+      // The page boots asynchronously and opens the disk tab itself.
+      let before = ''
+      for (let i = 0; i < 80; i++) {
+        before = await emptyPage.evaluate('document.body.innerText')
+        if (/清理哪些目录/.test(before)) break
+        await wait(150)
+      }
+      ok(/清理哪些目录/.test(before), 'the disk page offers to choose folders')
+      // Take every folder off the list: the button still says it can use the
+      // defaults, so it has to work with the list empty.
+      for (let round = 0; round < 4; round++) {
+        const n = await emptyPage.evaluate("(() => { const bs = [...document.querySelectorAll('button')].filter((b) => (b.getAttribute('aria-label') || '').startsWith('移除 ')); bs.forEach((b) => b.click()); return bs.length })()")
+        if (!n) break
+        await wait(300)
+      }
+      const bare = await emptyPage.evaluate('document.body.innerText')
+      ok(/还没有目录/.test(bare), 'with every folder removed the page says it has none')
+      ok(!/随便删/.test(bare), 'and nothing is listed yet')
+      let clicked = false
+      for (let i = 0; i < 30 && !clicked; i++) {
+        clicked = await emptyPage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '用默认目录'); if (!b) return false; b.click(); return true })()")
+        if (!clicked) await wait(150)
+      }
+      ok(clicked, 'the defaults button is offered on a page with no folders')
+      for (let i = 0; i < 40; i++) {
+        await wait(150)
+        const t = await emptyPage.evaluate('document.body.innerText')
+        if (/随便删/.test(t)) break
+      }
+      const after = await emptyPage.evaluate('document.body.innerText')
+      ok(!/先添加至少一个目录/.test(after), 'the defaults button does not ask for a folder it was offering')
+      ok(/Temp/.test(after), 'the defaults are filled in as folders after the click')
+      ok(/随便删/.test(after), 'and the scan really ran on them')
+    } finally {
+      if (emptyPage) emptyPage.close()
+      emptyServer.kill()
+    }
+
     // A failed review used to print the host's raw English error, and the
     // "N 批没有拿到回答" line printed no reason at all.
     const revFailServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {

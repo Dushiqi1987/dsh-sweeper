@@ -29,6 +29,9 @@ let FRESH = false
 let KEEP_JOB = process.env.KEEP_JOB === '1'
 let lostPolls = 0
 const LOST = process.env.LOST || ''
+// An empty page: no folders yet, nothing scanned. "用默认目录" has to work here.
+const EMPTY_ROOTS = process.env.DISK_EMPTY === '1'
+const DEFAULT_ROOTS = [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 'C:\\Users\\me\\Downloads' }]
 const root = path.resolve(here, '..')             // test/
 const repo = path.resolve(here, '..', '..')       // package root
 
@@ -174,7 +177,7 @@ const MORE_ROWS = [
 const diskView = () => ({
   token: 'disk-replay-token',
   scannedAt: Date.now() - 120000,
-  roots: [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 'C:\\Users\\me\\Downloads' }, { path: 'C:\\Users\\me\\Desktop\\old-project' }, { path: 'D:\\archive' }],
+  roots: EMPTY_ROOTS ? [] : [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 'C:\\Users\\me\\Downloads' }, { path: 'C:\\Users\\me\\Desktop\\old-project' }, { path: 'D:\\archive' }],
   rows: DISK_ROWS.concat(CROWD_ROWS),
   warnings: WARNINGS
     ? Array.from({ length: WARNINGS }, (_, i) => ({ path: 'C:\\Users\\me\\skip' + (i + 1), reason: 'not found' }))
@@ -354,7 +357,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (p === '/plugins/dsh-sweeper/disk/roots') {
-    return json(res, 200, { roots: diskView().roots, limits: { maxEntries: 600, maxBatch: 30 }, scannedAt: diskView().scannedAt })
+    return json(res, 200, { roots: EMPTY_ROOTS ? DEFAULT_ROOTS : diskView().roots, limits: { maxEntries: 600, maxBatch: 30 }, scannedAt: diskView().scannedAt })
   }
   if (p === '/plugins/dsh-sweeper/disk/scan' && req.method === 'POST') {
     DISK_REVIEWING = false
@@ -369,9 +372,12 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 200, { ...diskView(), ms: 900 })
     }
-    return json(res, 200, { ...diskView(), ms: 900 })
+    return json(res, 200, { ...diskView(), roots: EMPTY_ROOTS ? DEFAULT_ROOTS : diskView().roots, ms: 900 })
   }
   if (p === '/plugins/dsh-sweeper/disk/status') {
+    if (EMPTY_ROOTS) {
+      return json(res, 200, { ...diskView(), rows: [], scannedAt: null, deeper: 0, warnings: [], tiers: { safe: { count: 0, bytes: 0 }, moderate: { count: 0, bytes: 0 }, danger: { count: 0, bytes: 0 } } })
+    }
     if (FRESH) {
       return json(res, 200, { ...diskView(), rows: [], scannedAt: null, tiers: { safe: { count: 0, bytes: 0 }, moderate: { count: 0, bytes: 0 }, danger: { count: 0, bytes: 0 } }, warnings: [] })
     }

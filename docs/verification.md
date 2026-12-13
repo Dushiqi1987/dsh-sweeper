@@ -967,3 +967,14 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 原因：`/disk/delete` 用扫描上限 `MAX_ENTRIES`（600）当单次移动上限；分批查询让页面上的行数超过单次扫描上限。
 - 修法：把删除上限改为移动层自己的 `MAX_BATCH`（5000，回收站每批的上限）；`lib/client.js` 的兜底文案同步为 5000；`test/disk.mjs` 增加一条关系断言 `MAX_MOVE_BATCH > MAX_ENTRIES`（旧值 600 > 600 为假）。
 - 验证（真宿主，2026-12-13T16:04:43Z，ms 158746，error None）：新增自测 `disk-e2e-more`——建 640 个文件 → 第一遍 600 项 `truncated: true` → `more: true` 补到 640 项、重复 0、`truncated: false` → 一次删除 640 个：`moved: 640`、`left: 0`。同一轮里原有 `disk-e2e`（3 个文件删除并恢复）、`disk-e2e-cap`（510 个）、`disk-e2e-review`（真模型 5 条说明、1280 tokens）全部通过。
+
+## 深度清理：被丢弃的建议只列前 8 条，不说还有几条
+
+- 触发：模型一次给了 12 条没通过安全校验的建议；页面折叠区写「另有 12 条建议没通过安全校验，已丢弃」，展开却只列 8 行，剩下 4 条无声消失。
+- 原因：`extra.rejected.slice(0, 8)` 没有余数提示（旁边的 `extra.sweep` 早就有「… 其余 N 项」）。
+- 修法：`lib/client.js` 在 8 行之后补「… 其余 N 条同样已丢弃」。
+- 验证（无头回放，`EXTRA=1` 固定装置改为 12 条被丢弃建议）：新增断言「其余 4 条同样已丢弃」。改之前该断言红（`FAIL the rejected list tells the user how many it is not showing`），改之后全绿；`node test/messages.mjs` 91/91、`scripts/preflight.mjs` 通过。
+
+## 深度清理：目录全删光后「用默认目录」
+
+（见前一轮：`DISK_EMPTY=1` 回放，先红后绿。）

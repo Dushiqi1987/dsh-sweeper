@@ -238,6 +238,7 @@ try {
     const xd = await dumpDom(`http://127.0.0.1:${PORT + 5}/?mode=extra&stop=6000`)
     const xt = xd.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
     ok(/清理模型建议的文件/.test(xt), 'model proposals ask before moving files')
+    ok(/其余 4 条同样已丢弃/.test(xt), 'the rejected list tells the user how many it is not showing')
   } finally { extraServer.kill() }
 
   // A restarted host forgets the job. The panel must say so instead of sitting

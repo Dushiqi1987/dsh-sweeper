@@ -921,3 +921,11 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 验证（真实宿主 + 回放）：
   - 自测新增 `stale` 断言：删掉一个有说明的文件后立刻 `GET /disk/status`，该 key 必须不在 `rows` 里；把修复改回 `.map(m => m.key)` 后 `stale: 1`、`ok: false`（`disk-e2e-review` 红），恢复修复后 `stale: 0`、`ok: true`，整轮 `error: None`。
   - 回放固定装置改成与宿主一致：`moved` 返回键字符串；`test/browser/check.mjs` 的「the moved file leaves the list」在旧的 `.key` 读法下红、修复后绿（78 条全过）。
+
+## 磁盘：重载插件之后，扫描结果和模型说明还在
+
+- 触发：磁盘页扫完 600 行、模型逐条说明过之后，插件一重载（宿主重启、装新版）就全没了；再扫一次是 600 行、再让模型看一遍是又一次账单。
+- 修法：新增 `lib/disk-state.js`（`encodeDiskState`/`decodeDiskState`/`saveDiskState`/`loadDiskState`，行数上限 2000、已看上限 20000），`lib/index.js` 在扫描、删除、模型每批、结束处保存，启动时并回状态；写盘先写 `.tmp` 再改名。
+- 验证：
+  - `test/disk-state.mjs` 20 项（往返、坏 JSON、缺字段行、未知档、上限、真实保存与覆盖）。
+  - 真实宿主两次重载：第一次 `diskAtLoad.saved: false`（首跑），跑完写出 1136 字节的 `disk-state.json`；第二次重载 `diskAtLoad { rows: 3, scannedAt: 1797156732106, saved: true }`，`error: None`。

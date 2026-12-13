@@ -181,6 +181,7 @@ const diskView = () => ({
     : [{ path: 'D:\\gone', reason: 'not found' }, { path: 'E:\\extra', reason: 'only the first four folders are scanned' }],
   tiers: { safe: { count: 2 + CROWD_ROWS.length, bytes: 73400320 + 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
   truncated: process.env.DISK_MORE === '1',
+  deeper: 2,
   seen: process.env.DISK_MORE === '1' ? 4 : 0,
   review: RESUME
     ? { state: 'cancelled', ms: 6100, total: 6, reviewed: 5, changed: 3, failed: 0, usage: { inputTokens: 1800, outputTokens: 400, totalTokens: 2200 } }

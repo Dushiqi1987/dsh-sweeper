@@ -935,3 +935,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 触发：选中的文件里有危险档时，确认框要求勾选「我确认这些文件可以移除」，但「移到回收站」按钮一直可点；`doDiskClean` 在未勾选时直接 `return`，用户看到的是按钮点了完全没反应——没有任何提示说明还差一步。
 - 修法：`Modal` 增加 `confirmDisabled`，磁盘确认框传 `dialog.danger > 0 && !diskAck`，按钮变灰且不可点。
 - 验证：回放新增 `DISK_STATE=danger`（返回真实形状的 `moved: keys`）；`test/browser/check.mjs` 用 DevTools 协议勾「全选 危险」、打开确认框，断言按钮 `disabled === true`，勾选后 `disabled === false`，再确认后提示「已移到回收站：1 个文件」并消失。反向：把 `confirmDisabled` 改回 `false`，「cannot be confirmed」那条变红。
+
+## 磁盘：第四层以下的文件夹不能在页面上凭空消失
+
+- 触发：扫描只有 4 层，第 5 层及更深的文件既不列出、也不说明；页面上只看到「扫完了，就这些」，用户以为那里没有东西。真实 `%TEMP%` 里 `app/cache/v2/blob/x.dat` 这种结构很常见。
+- 修法：`scanRoots` 数出「到了深度上限、没有继续往下走」的文件夹个数（`deeper`），随扫描结果返回；`/disk/status` 带上它，页面写「还有 N 个文件夹在第五层或更深，这一版没有往下看；要清它们，把那个文件夹直接加进上面的列表。」
+- 验证：`test/disk.mjs` 的固定装置本来就在第 5 层埋了 `buried.log`，新增断言 `deeper >= 1`；把计数那行删掉后该断言红（`[0]`），恢复后绿（69 项全过）。回放固定装置 `deeper: 2`，`test/browser/check.mjs` 断言这句中文出现且数字正确；全量回放与跨平台守卫（10 个测试 + 11 个 lib）均通过。

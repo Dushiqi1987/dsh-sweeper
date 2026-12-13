@@ -98,6 +98,7 @@ const check = (name, ok, detail) => {
   check('records the photo as danger', out.rows.find((r) => r.path.endsWith('photo.jpg'))?.tier === 'danger')
   check('does not follow the symlink', !names.some((n) => n.endsWith('/link.jpg')))
   check('stops before depth 5', !names.some((n) => n.endsWith('/buried.log')))
+  check('counts the folders it never walked', out.deeper >= 1, String(out.deeper))
   check('records node_modules as a folder', out.rows.some((r) => r.dir && r.path.endsWith('node_modules')))
   const counted = tierCounts(out.rows)
   const files = out.rows.filter((r) => !r.dir).length

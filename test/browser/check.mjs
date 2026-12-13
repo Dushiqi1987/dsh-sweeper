@@ -379,6 +379,8 @@ try {
       let refuseServer = null
       let lockServer = null
       let lockPage = null
+      let dangerServer = null
+      let dangerPage = null
       try {
         const bodyText = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
         let seen = ''
@@ -511,10 +513,76 @@ try {
         }
         const lockLine = (lockText.match(/[^\n]*没移动[^\n]*/) || [''])[0]
         ok(/1 个没移动（还有程序在用这个文件/.test(lockLine), 'a move that failed after the checks is counted and explained: ' + lockLine)
+
+        // A row the model called dangerous needs the acknowledgement box.
+        // The confirm button used to look active and silently do nothing:
+        // doDiskClean returns early when the box is unticked, with no feedback.
+        dangerServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+          env: { ...process.env, PORT: String(PORT + 10), DISK_STATE: 'danger' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let dangerReady = false
+        dangerServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) dangerReady = true })
+        for (let i = 0; i < 50 && !dangerReady; i++) await wait(100)
+        if (!dangerReady) throw new Error('danger replay server did not start')
+        dangerPage = await openPage(`http://127.0.0.1:${PORT + 10}/?mode=disk&stop=6000`)
+        const dangerTextOf = async () => String(await dangerPage.evaluate('document.body ? document.body.innerText : ""'))
+        for (let i = 0; i < 100; i++) {
+          if ((await dangerTextOf()).includes('合同扫描件')) break
+          await wait(100)
+        }
+        const pickedDanger = await dangerPage.evaluate(`(() => {
+          const box = [...document.querySelectorAll('input[type=checkbox]')].find((b) => (b.getAttribute('aria-label') || '') === '全选 危险')
+          if (!box) return 'no danger select-all'
+          box.click()
+          return 'ok'
+        })()`)
+        ok(pickedDanger === 'ok', 'the dangerous section can be selected at once: ' + pickedDanger)
+        await dangerPage.evaluate(`(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        const beforeAck = await dangerPage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          if (!d) return { error: 'no dialog' }
+          const b = [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          return { disabled: b ? b.disabled : null, hasBox: !!d.querySelector('input[type=checkbox]') }
+        })()`)
+        ok(beforeAck.disabled === true, 'a dangerous move cannot be confirmed before the box is ticked: ' + JSON.stringify(beforeAck))
+        await dangerPage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const box = d && d.querySelector('input[type=checkbox]')
+          if (box) box.click()
+          return 'ok'
+        })()`)
+        const afterAck = await dangerPage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          return b ? b.disabled : null
+        })()`)
+        ok(afterAck === false, 'ticking the box enables the confirm button')
+        await dangerPage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        let dangerText = ''
+        for (let i = 0; i < 60; i++) {
+          dangerText = await dangerTextOf()
+          if (dangerText.includes('已移到回收站')) break
+          await wait(100)
+        }
+        const movedLine = (dangerText.match(/已移到回收站[^\n]*/) || [''])[0]
+        ok(/已移到回收站：1 个文件/.test(movedLine), 'after acknowledging, the dangerous file moves: ' + movedLine)
+        ok(!/合同扫描件\.pdf/.test(dangerText), 'and leaves the list')
       } finally {
         if (partial) partial.close()
         if (lockPage) lockPage.close()
         if (lockServer) lockServer.kill()
+        if (dangerPage) dangerPage.close()
+        if (dangerServer) dangerServer.kill()
         if (refuseServer) refuseServer.kill()
         page.close()
       }

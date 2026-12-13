@@ -414,6 +414,16 @@ const server = http.createServer(async (req, res) => {
         tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
       })
     }
+    if (process.env.DISK_STATE === 'danger') {
+      // A dangerous row: the page must refuse to confirm until the box is
+      // ticked, then move it like any other file.
+      const keys = Array.isArray(body.keys) ? body.keys : []
+      return json(res, 200, {
+        moved: keys, failed: [], refused: [],
+        batch: { id: 'mreplay9-dddd01', count: keys.length, bytes: 2097152 },
+        tiers: { safe: { count: 2, bytes: 73400320 + 512000 }, moderate: DISK_TIERS.moderate, danger: { count: 0, bytes: 0 } },
+      })
+    }
     if (process.env.DISK_STATE === 'partialMove') {
       // The file passed every check and the move still failed (a lock, a
       // permission): the count alone would read as "everything else moved".

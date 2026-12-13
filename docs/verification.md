@@ -929,3 +929,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 验证：
   - `test/disk-state.mjs` 20 项（往返、坏 JSON、缺字段行、未知档、上限、真实保存与覆盖）。
   - 真实宿主两次重载：第一次 `diskAtLoad.saved: false`（首跑），跑完写出 1136 字节的 `disk-state.json`；第二次重载 `diskAtLoad { rows: 3, scannedAt: 1797156732106, saved: true }`，`error: None`。
+
+## 磁盘：危险档没勾确认时，确认按钮不能是「点了没反应」
+
+- 触发：选中的文件里有危险档时，确认框要求勾选「我确认这些文件可以移除」，但「移到回收站」按钮一直可点；`doDiskClean` 在未勾选时直接 `return`，用户看到的是按钮点了完全没反应——没有任何提示说明还差一步。
+- 修法：`Modal` 增加 `confirmDisabled`，磁盘确认框传 `dialog.danger > 0 && !diskAck`，按钮变灰且不可点。
+- 验证：回放新增 `DISK_STATE=danger`（返回真实形状的 `moved: keys`）；`test/browser/check.mjs` 用 DevTools 协议勾「全选 危险」、打开确认框，断言按钮 `disabled === true`，勾选后 `disabled === false`，再确认后提示「已移到回收站：1 个文件」并消失。反向：把 `confirmDisabled` 改回 `false`，「cannot be confirmed」那条变红。

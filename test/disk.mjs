@@ -12,7 +12,9 @@ import { join, sep } from 'node:path'
 const {
   classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots, splitRoots,
   askBatch, reviewRows, ageDays, reviewableRows, unreviewedRows, appendRows, mergeReviewed,
+  MAX_ENTRIES,
 } = await import('../lib/disk.js')
+const { MAX_BATCH: MAX_MOVE_BATCH } = await import('../lib/trash.js')
 
 const fails = []
 const check = (name, ok, detail) => {
@@ -400,6 +402,14 @@ if (typeof AbortController !== 'function') {
   } finally {
     await rm(base, { recursive: true, force: true })
   }
+}
+
+// ── limits ─────────────────────────────────────────────────────────────────
+{
+  // "Look further" merges two batches on one page, so a selection can hold
+  // more rows than one scan lists. The mover's limit must stay above the
+  // scanner's, or "select all" is refused on the list the page just built.
+  check('one move may span several scan batches', MAX_MOVE_BATCH > MAX_ENTRIES, MAX_MOVE_BATCH + ' vs ' + MAX_ENTRIES)
 }
 
 if (fails.length) {

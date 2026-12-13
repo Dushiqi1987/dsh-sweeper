@@ -960,3 +960,10 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 触发：模型说明完第一批，页面写着「这次用了 2,580 tokens，N 个文件有说明」；点「继续看后面的文件」，宿主重建列表时把 `review` 摘要置空，这一行就没了——说明还在每一行上，用户却看不到自己花过多少。
 - 修法：`lib/client.js` 的 `scanDisk` 在 `more` 分支保留上一份 `review`，并按合并后的行重新数 `reviewed`；重新扫描（非 more）仍然清空。
 - 验证：回放的「继续看」回答改为 `review: null`（照宿主行为）；`check.mjs` 在点之前断言屏幕上有「这次用了 2,580 tokens」，点完之后再断言这一行还在。改前这条红、改后全绿，其余回放与 `test/disk.mjs` 不受影响。
+
+## 磁盘：「继续看」拼出 640 项之后，「全选」移不动
+
+- 触发：目录里 640 个文件；第一遍 600 项、点「继续看」补到 640 项；全选 → 「移到回收站」被判「一次最多处理 600 个文件」——插件拒绝移动它自己刚拼出来的列表。
+- 原因：`/disk/delete` 用扫描上限 `MAX_ENTRIES`（600）当单次移动上限；分批查询让页面上的行数超过单次扫描上限。
+- 修法：把删除上限改为移动层自己的 `MAX_BATCH`（5000，回收站每批的上限）；`lib/client.js` 的兜底文案同步为 5000；`test/disk.mjs` 增加一条关系断言 `MAX_MOVE_BATCH > MAX_ENTRIES`（旧值 600 > 600 为假）。
+- 验证（真宿主，2026-12-13T16:04:43Z，ms 158746，error None）：新增自测 `disk-e2e-more`——建 640 个文件 → 第一遍 600 项 `truncated: true` → `more: true` 补到 640 项、重复 0、`truncated: false` → 一次删除 640 个：`moved: 640`、`left: 0`。同一轮里原有 `disk-e2e`（3 个文件删除并恢复）、`disk-e2e-cap`（510 个）、`disk-e2e-review`（真模型 5 条说明、1280 tokens）全部通过。

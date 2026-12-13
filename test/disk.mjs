@@ -412,6 +412,24 @@ if (typeof AbortController !== 'function') {
   check('one move may span several scan batches', MAX_MOVE_BATCH > MAX_ENTRIES, MAX_MOVE_BATCH + ' vs ' + MAX_ENTRIES)
 }
 
+// ── hidden folders ─────────────────────────────────────────────────────────
+{
+  // Dot folders are skipped without walking into them (a .venv can hold a
+  // whole toolchain). Silently skipping is the same lie as a short list: the
+  // page has to say that something was passed over.
+  const base = await mkdtemp(join(tmpdir(), 'dsh-sweeper-hidden-'))
+  try {
+    await mkdir(join(base, '.venv'), { recursive: true })
+    await writeFile(join(base, '.venv', 'huge.bin'), 'x'.repeat(20000))
+    await writeFile(join(base, 'keep.log'), 'x'.repeat(5000))
+    const out = await scanRoots([base], { maxEntries: 10 })
+    check('hidden folders are not walked', !out.rows.some((r) => String(r.path).includes('.venv')))
+    check('and the page is told they were skipped', out.warnings.some((w) => w && w.reason === 'skipped hidden folders' && w.count === 1), JSON.stringify(out.warnings))
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
 if (fails.length) {
   console.error('\n' + fails.length + ' disk assertion(s) failed: ' + fails.join(', '))
   process.exitCode = 1

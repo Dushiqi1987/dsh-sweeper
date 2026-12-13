@@ -990,3 +990,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 触发：列表里已有 600 项、模型也写了说明（花过 token），点「重新扫描」会直接从目录重来，旧列表和说明无声消失；「用默认目录」同样。
 - 修法：`lib/client.js` 新增 `askDiskScan`：已有扫描结果时先弹确认框，写明「当前看过 N 个文件，其中 M 个有模型说明」，确认后才重新扫描；`/disk/scan` 本身不变。
 - 验证（CDP 回放，`DISK_MORE=1` 页面）：点磁盘面板的「重新扫描」后断言出现「已看过的文件和模型的说明会被清空」。把 `onScan` 临时换回 `scanDisk` 反向验证，该断言红（`FAIL a rescan warns that it clears the list and the paid-for notes`），换回后全绿。
+
+## 磁盘清理：以「.」开头的目录被跳过，但页面不说
+
+- 触发：扫描一个放着 `.venv/`（20 KB 以上文件）的目录；`.venv` 不展开（避免把整个工具链当垃圾），但「跳过的目录」一栏什么都没有，列表看起来是完整的。
+- 修法：`lib/disk.js` 统计被跳过的隐藏目录，扫完追加一条 `{ reason: 'skipped hidden folders', count: N }`；`lib/client.js` 允许无 `path` 的警告并映射成「跳过了隐藏目录（以「.」开头，没有展开）（N 个）」；`lib/disk-state.js` 持久化时保留这类无路径警告（之前按 `path` 过滤会整条丢掉）。
+- 验证：`test/disk.mjs` 新增「隐藏目录不展开」「并且页面被告知跳过了几个」两条，改前第二条红（`[[]]`），改后 `disk OK`；`test/disk-state.mjs` 新增无路径警告的存取往返（22 checks）；`test/messages.mjs` 92/92 映射；CDP 回放 `tab regression check OK`；`scripts/preflight.mjs` 通过。

@@ -83,6 +83,13 @@ try {
   rmSync(file)
   ok(saveDiskState(file, state) === true && loadDiskState(file).rows.length === 2, 'save re-creates the file')
 
+  // A warning without a path (how many folders were passed over) still has to
+  // come back after a restart, or the page forgets that part of the tree was
+  // never looked at.
+  ok(saveDiskState(file, { ...state, warnings: [{ reason: 'skipped hidden folders', count: 7 }] }) === true, 'save keeps a pathless warning')
+  const cnt = loadDiskState(file)
+  ok(cnt && cnt.warnings.length === 1 && cnt.warnings[0].count === 7 && !cnt.warnings[0].path, 'load keeps the hidden-folder count without inventing a path')
+
   console.log('disk-state OK (' + passed + ' checks)')
 } finally {
   try { rmSync(dir, { recursive: true, force: true }) } catch { /* scratch */ }

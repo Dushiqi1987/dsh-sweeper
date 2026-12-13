@@ -434,6 +434,14 @@ try {
         ok(/next-1\.tmp/.test(after), 'looking further lists files the first pass did not')
         ok(!/600 项上限/.test(after), 'the cap note goes away when the folder is exhausted')
         ok(/这次用了 2,580 tokens/.test(after), 'the token bill survives the second page instead of vanishing')
+        // A rescan starts over from the folders. The page must say that it is
+        // about to throw away everything already listed, and the notes the
+        // model was paid for, instead of doing it on one click.
+        const rescanHit = await morePage.evaluate("(() => { const b = [...document.querySelectorAll('button')].filter((x) => x.textContent.indexOf('重新扫描') >= 0).pop(); if (!b) return false; b.click(); return true })()")
+        ok(rescanHit === true, 'the rescan button exists once a list is on screen')
+        await wait(400)
+        const rescanText = await bodyText()
+        ok(/已看过的文件和模型的说明会被清空/.test(rescanText), 'a rescan warns that it clears the list and the paid-for notes')
       } finally {
         morePage.close()
         moreServer.kill()

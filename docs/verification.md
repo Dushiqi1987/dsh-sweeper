@@ -984,3 +984,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 触发：模型一次提到 60 个没通过校验的文件；折叠区标题写「模型提到但没通过校验的 60 项」，展开只有 50 行，其余 10 条无声消失。
 - 修法：`lib/client.js` 在 50 行之后补「… 其余 N 条没有列出」。
 - 验证（无头回放，新增 `REJ=1` 固定装置：60 条被丢弃建议）：断言「其余 10 条没有列出」；改前红（`FAIL the validation fold says how many rows it hides`），改后全绿。
+
+## 磁盘清理：重新扫描清空前先说清楚
+
+- 触发：列表里已有 600 项、模型也写了说明（花过 token），点「重新扫描」会直接从目录重来，旧列表和说明无声消失；「用默认目录」同样。
+- 修法：`lib/client.js` 新增 `askDiskScan`：已有扫描结果时先弹确认框，写明「当前看过 N 个文件，其中 M 个有模型说明」，确认后才重新扫描；`/disk/scan` 本身不变。
+- 验证（CDP 回放，`DISK_MORE=1` 页面）：点磁盘面板的「重新扫描」后断言出现「已看过的文件和模型的说明会被清空」。把 `onScan` 临时换回 `scanDisk` 反向验证，该断言红（`FAIL a rescan warns that it clears the list and the paid-for notes`），换回后全绿。

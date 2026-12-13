@@ -128,7 +128,11 @@ function status() {
     sessions,
     sweep: finished ? SWEEP : [],
     optional: [],
-    rejected: finished ? [{ path: 'C:\\Users\\demo\\Desktop\\iccv\\weights\\model.pth', reason: '超过 50 MB，不在建议范围内' }] : [],
+    rejected: finished
+      ? (process.env.REJ === '1'
+        ? Array.from({ length: 60 }, (_, i) => ({ path: 'C:\\Users\\demo\\Desktop\\iccv\\weights\\w-' + i + '.pth', reason: '超过 50 MB，不在建议范围内' }))
+        : [{ path: 'C:\\Users\\demo\\Desktop\\iccv\\weights\\model.pth', reason: '超过 50 MB，不在建议范围内' }])
+      : [],
   }
 }
 

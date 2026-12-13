@@ -978,3 +978,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 ## 深度清理：目录全删光后「用默认目录」
 
 （见前一轮：`DISK_EMPTY=1` 回放，先红后绿。）
+
+## 深度清理：没通过校验的清单只列 50 条
+
+- 触发：模型一次提到 60 个没通过校验的文件；折叠区标题写「模型提到但没通过校验的 60 项」，展开只有 50 行，其余 10 条无声消失。
+- 修法：`lib/client.js` 在 50 行之后补「… 其余 N 条没有列出」。
+- 验证（无头回放，新增 `REJ=1` 固定装置：60 条被丢弃建议）：断言「其余 10 条没有列出」；改前红（`FAIL the validation fold says how many rows it hides`），改后全绿。

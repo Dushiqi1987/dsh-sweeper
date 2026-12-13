@@ -241,6 +241,22 @@ try {
     ok(/其余 4 条同样已丢弃/.test(xt), 'the rejected list tells the user how many it is not showing')
   } finally { extraServer.kill() }
 
+  // The validation fold caps its list. A cap the page does not admit is the
+  // same lie as a truncated scan.
+  const rejServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: { ...process.env, PORT: String(PORT + 6), REJ: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let rejReady = false
+  rejServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) rejReady = true })
+  try {
+    for (let i = 0; i < 50 && !rejReady; i++) await wait(100)
+    if (!rejReady) throw new Error('rejected replay server did not start')
+    const rd = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=deep&stop=7000`)
+    const rt = rd.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/其余 10 条没有列出/.test(rt), 'the validation fold says how many rows it hides')
+  } finally { rejServer.kill() }
+
   // A restarted host forgets the job. The panel must say so instead of sitting
   // on "分析中…" with a frozen bar forever.
   const lostServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {

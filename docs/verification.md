@@ -1018,3 +1018,15 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 单元测试：`test/disk.mjs` 同一目录放一个 1 字节文件和一个 5 KB 文件，断言列表只有大文件、并且警告里有 `skipped small files: 1`。实现前是 `✗ ... [[]]`。
 - 页面把这条原因译成“跳过了小于 4 KB 的小文件（太碎，没有逐个列出）”，和其它计数型警告一起显示。
 - 回放、契约、route-fields、preflight 全绿。
+
+### 插件在宿主重启的窗口里不再自己制造一次致命错误
+
+2026-12-12 18:48 和 19:00（本地时间）宿主进程两次以 `DesktopHostFatalError: cannot create effect on inactive context` 退出，所有插件随之消失。栈全部落在宿主侧：`installOperationDiagnostics (dsh-desktop-host/lib/index.js:308)` → `ctx.on(...)` → cordis `Fiber.effect` 抛 `INACTIVE_EFFECT`；紧挨着的操作日志是 `include:sweeper` 连续 enable/disable（触发宿主重启）。也就是说这不是插件代码抛的错，而是宿主启动时在已失效的 context 上注册监听。
+
+插件侧仍有同形状的位置：`ctx.inject(['webServer'], cb)` 的回调可能在卸载之后才到，`inner.effect(...)` 同样会抛 `INACTIVE_EFFECT`，在桌面宿主里同样致命。改法：`lib/index.js` 新增导出 `safeEffect(inner, fn, label)`——`inner.fiber.uid === null` 时直接不创建；创建时吞掉 `INACTIVE_EFFECT`（按 code 或 message），其它错误照常抛出；路由只在 effect 真正建好后写进 `state.routes`。
+
+- 新增 `test/inject.mjs`（7 条）：活动 context 正常创建且保留 label；已 dispose 的 fiber 一次都不调用 `effect`；`INACTIVE_EFFECT` 与纯 message 形态都被吞；`EADDRINUSE` 照抛；没有 `fiber` 的旧宿主行为不变。
+- 接入 CI（语法检查 + 测试串联）与 `package.json` 的 `inject` 脚本。
+- 全量本地验证：`node test/inject.mjs`、`scripts/preflight.mjs`（10 test + 11 lib）、`test/messages.mjs` 94/94、`test/route-fields.mjs`、`test/disk-state.mjs`（22）、`test/disk.mjs` 全绿。
+- 反向验证：把 `safeEffect` 的 `fiber.uid === null` 判断删掉，第二条立刻红（`✗ disposed fiber creates nothing`）；把 catch 里的判断改成恒假，第三、四条红。
+- 未解决：宿主那处 `installOperationDiagnostics` 在当前安装（`@deepseek-ai/dsh-desktop 0.2.2-rc.5`，app.asar 2026-11-18）里仍是裸 `ctx.on`，需要官方新版才能真修；插件侧只能保证自己不再添一把火。

@@ -858,3 +858,201 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 修法：在页签里取一次 `reviewError = humanReason(job.errors[0])`，失败分支用它（空时回退「未知错误」），部分失败分支拼成「N 批没有拿到回答（原因），这些条仍按规则分档」。
 - 验证：回放服务器新增 `DISK_STATE=reviewFailed`（`/disk/status` 返回 `review.state='failed'`、`job.errors=['the host llm service is not available']`）。`test/browser/check.mjs` 起一个专用回放服务器断言：页面出现「上次分析失败：宿主没有提供模型服务」、「3 批没有拿到回答（宿主没有提供模型服务」，且页面里不再出现英文原句。反向：撤掉修复后，三条断言全部变红。
 
+## 磁盘：超过 600 项时能继续往后看
+
+- 触发：真实 `%TEMP%` 只读扫描一次就返回 600 项、`truncated: true`（`safe 312 项/125032082 B`、`moderate 135 项/194263179 B`、`danger 153 项/94846420 B`，801 ms）。页面当时的提示只有「换更小的目录再扫」，600 项之后的文件没有入口——对装满临时文件的机器来说，这就是「还不能清理」。
+- 修法：`/disk/scan` 接受 `more: true`（同一个目录列表才生效），`scanRoots(roots, { ignore })` 在遍历时跳过 `normKey` 命中的项，忽略后仍按 `maxEntries` 填满这一批；宿主把已列出的 key 记进 `state.disk.seen`，视图回 `seen` 计数。页面在 `truncated` 时给「继续看后面的文件（跳过已看过的）」按钮，点击时把 `more: true` 发回去。
+- 验证：`test/disk.mjs` 新增「下一批列出第一批没有的文件」「没有剩余时不再标记截断」；回放服务器新增 `DISK_MORE=1`（首批 `truncated: true`、`seen: 4`，`more` 请求返回 `next-1.tmp`/`next-2.log`）；`test/browser/check.mjs` 用 CDP 点这个按钮，断言出现「这一批到 600 项上限了（累计看过 4 项）」「继续看后面的文件」，点完后 `next-1.tmp` 出现且上限提示消失。反向：去掉 `ignore` 过滤后，单元测试与回放断言都变红。
+
+## 磁盘：最大的先列、文件夹不计数、失败后只补没说明的
+
+- 触发（三处，同一轮体检）：① 600 行按遍历顺序排，70 MB 的安装包会被一堆 4 KB 日志埋掉；② 三档标题的「N 项」把「目录·仅展示」也算进去，标题告诉你能清 312 项，全选却只有 311 项；③ 复核被停止或某批失败后，再点「让模型说明」会把已有说明的文件全部重读一遍，按 70 tokens/项 再花一次钱。
+- 修法：`scanRoots` 返回前按 `size` 降序排（`null` 落底）；`tierCounts` 跳过 `row.dir`；`/disk/review` 接受 `resume: true`，用 `unreviewedRows` 只发没有说明的文件，页面在 `review.state !== 'done'` 且还有未说明文件时把按钮换成「继续让模型说明（还剩 N 个）」，并写明「M 个已经有说明」。
+- 验证：`test/disk.mjs` 新增「folders are not counted as selectable files」「only files without a note are asked again」「the list is biggest-first」（真实目录 5/12/40 KB 三个文件）；回放服务器新增 `RESUME=1`（`review.state: cancelled`、`total 6`、`reviewed 5`），`test/browser/check.mjs` 断言页面出现「继续让模型说明（还剩 1 个）」「5 个已经有说明」。反向：把 `resume` 分支去掉后浏览器断言变红；把 `tierCounts` 的 `row.dir` 跳过去掉后单元测试变红。
+- 结果（2026-12-12，v1.7.16 未发布工作区）：`test/disk.mjs` 全绿（含更新后的「counts add up over selectable files」）；`test/messages.mjs` 89/89；`test/browser/check.mjs` 全 PASS（含新增两条）；`scripts/preflight.mjs` 通过（9 lib + 9 test）。
+
+## 磁盘：继续看不会把上一批挤出列表
+
+- 触发（自测里撞到的真问题）：「继续看后面的文件」用新一批**替换** `state.disk.rows`，而页面还写着「累计看过 N 项」。上一批里没删的文件从此既不在列表里，也不会再被后面的批次列出来；用户只能整体重扫。
+- 修法：`lib/disk.js` 新增 `appendRows(existing, fresh)`（按 `key` 去重、按体积降序）；`/disk/scan` 在 `more: true` 时把新一批并入已有列表；`/disk/delete` 之后把 `state.disk.review.reviewed` 重算为现存行里已有说明的数量；客户端的「继续让模型说明」不再要求 `disk.review` 存在，只要「有说明的 < 全部文件」就出现，避免「一批已说明 + 一批新加入」时把旧的再读一遍。
+- 验证：真实宿主自测里，3 个文件的目录再发一次 `more: true`，`moreKept = 3`、无重复、`moreOk = true`；`test/disk.mjs` 新增「a later batch is added, not swapped in」「adding the same file twice keeps one row and its note」。反向：把 `appendRows` 换回 `mapped` 后，自测的 `moreOk` 变 false（`moreKept` 只剩 0）。
+
+## 磁盘：宿主内端到端（扫描 → 模型说明 → 回收站 → 恢复）
+
+- 目的：用户说「貌似还不能清理」。回放与单元测试都绕过了真实宿主，所以把整条链写进自测：`runDiskReviewSelfTest` 在 `joinTmp('dsh-sweeper-e2e-review')` 建 5 个 48 KB、40 天前的文件（`.tmp/.log/.zip/.jpg/.txt`），走 `/disk/scan` → `/disk/review`（202）→ 每 1.5 s 轮询 `/disk/status` → 删除 1 个（批次 `mxk…`）→ `/restore`。
+- 结果（2026-12-12，v1.7.16 未发布工作区，`selftest-out.json`）：`disk-e2e-review`：entries 5、`reviewed 5/5`、`failed 0`、`tokens 724`、1.9 s、`notes 5`（例：「safe | Temp 下 40 天前的 .tmp 临时文件，可安全删除。」）、`moved 1`、`left 0`、`back 1`、`ok true`；`disk-e2e-cap`：510 个 8 KB 文件「列 510 / 移 510 / 剩 0」；`disk-e2e`：3 个文件「移 3 / 恢复 3」。整轮 `error: None`，108 s。
+- 顺带修掉的自测缺陷：`/restore` 返回的 `restored` 是数字不是数组（`.length` 得 undefined 导致 `ok:false`）；`more` 扫描换新 token 后仍用旧 token 删除会 409（改成用返回的最新列表 token）。
+- 反向：删掉 `appendRows` 或 `reviewed` 重算后，对应断言在自测/单测里变红。
+
+## 磁盘：没移动的文件要计数，说明数要跟着列表走
+
+- 触发：一次移动里既有成功也有失败（文件被别的程序占着、权限不够）。页面只数了「被跳过」的拒绝项，`quarantine` 返回的 `failed` 被丢掉，于是「10 个里移了 7 个」写成「已移到回收站：7 个文件」，另外三个没有任何交代；删掉三个有说明的文件后，卡片仍写着旧的文件数。
+- 修法：`lib/index.js` 的两条返回路径都带上 `review`（宿主已按剩下的行重算过 `reviewed`）；`lib/client.js` 把 `refused + failed` 合并成「N 个没移动（原因…）」，并用 `res.review` 更新卡片里的说明数。
+- 验证：`test/browser/server.mjs` 新增 `DISK_STATE=partialMove`（搬 1 个成功、1 个锁住失败）；`test/browser/check.mjs` 断言提示里出现「已移到回收站：1 个文件，1 个没移动（还有程序在用这个文件，关掉它再试）」。反向：不合并 `failed` 时该断言红（提示里只有「1 个文件」）。
+
+## 磁盘：三档标题按文件计数，文件夹单独说
+
+- 触发：分档标题写「N 项」而下面只有 M 个勾选框（`node_modules`、缓存目录只展示不删）。用户看到「312 项」而全选是 311，第一反应是插件算错了。
+- 修法：`DiskSection` 统计 `pickable`（`deletable` 的）作为「N 项」，文件夹另写「另有 N 个文件夹」。
+- 验证：回放的磁盘固定装置里 `moderate` 档有一个 `dir: true` 的行；`test/browser/check.mjs` 断言页面出现「另有 1 个文件夹」，并保留「the safe count follows the list」等原有数字断言。
+
+## 磁盘：跳过的目录说「还有几个」，第一次打开有说明
+
+- 触发（两处）：① 「跳过的目录」只列前三项，后面拼「等 5 个」——5 是总数不是隐藏数，读者会以为一共 5 个、三个已列；② 第一次打开磁盘页、还没扫描时既不显示三档、也不显示「还没有扫描过磁盘」的提示（`disk` 对象已存在但 `scannedAt` 为空），页面只有一排目录输入框。
+- 修法：`lib/client.js` 改成「，还有 N 个没有列出」（N = 总数 − 3）；空态条件改成 `!disk || !disk.scannedAt`。
+- 验证：回放新增 `?warn=1`（5 条警告）与 `?fresh=1`（`rows: []`、`scannedAt: null`）；`test/browser/check.mjs` 断言「还有 2 个没有列出」「还没有扫描过磁盘」。反向：改回「等 N 个」或旧空态条件后对应断言红。
+
+## 磁盘：恢复磁盘批次后说明要重新扫描
+
+- 触发：从回收站恢复一个磁盘批次，文件回到了磁盘，但磁盘页的列表还停留在删除后的状态；提示只说「已恢复 N 个文件」，用户会去列表里找，找不到。
+- 修法：`doRestore` 按批次的 `note === 'disk cleanup'` 判断来源，恢复提示后补「；磁盘页要重新扫描才会看到它们」。
+- 验证：回放的回收站批次带 `note`（含「磁盘清理」的批次）；`test/browser/check.mjs` 的恢复流程断言该后缀出现在磁盘批次上、普通批次不加。反向：去掉后缀后断言红。
+
+## 回放工具：Chrome 输出按字节拼完再解码
+
+- 触发：`dumpDom` 把 stdout 的每个分块直接拼成字符串，多字节汉字被管道切在两块之间时变成 `�`；断言「继续让模型说明（还剩 1 个）」偶尔失败，同一页面手工 dump 却正常。
+- 修法：收集 `Buffer` 分块，`close` 时 `Buffer.concat(...).toString('utf8')`（stderr 同样处理）。
+- 验证：连跑 `test/browser/check.mjs` 3 次，78 条全绿；修复前同样场景约一半失败。
+
+## 磁盘：移走之后，文件要真的从列表里消失
+
+- 触发：真实宿主里点「移到回收站」，提示说成功，文件也确实进了回收站，但磁盘列表里那一行还在；再点它一次，回答「这个文件已经不见了」。原因：`quarantine()` 的返回值 `moved` 是**键字符串数组**（`manifest.entries.map(e => e.key)`），回收站删除、深度清理都直接 `new Set(result.moved)`；只有磁盘删除这条路径写成了 `result.moved.map(m => m.key)`，于是 `moved` 变成只含一个 `undefined` 的集合，宿主自己的 `state.disk.rows` 一行都没删掉，`/disk/status` 继续把已移走的文件列出来。回放用对象形状（`[{key}]`）掩盖了这一点。
+- 修法：`lib/index.js` 的磁盘删除改用 `new Set(result.moved || [])`；`lib/client.js` 同时接受字符串和对象，避免以后再被形状差异骗过。
+- 验证（真实宿主 + 回放）：
+  - 自测新增 `stale` 断言：删掉一个有说明的文件后立刻 `GET /disk/status`，该 key 必须不在 `rows` 里；把修复改回 `.map(m => m.key)` 后 `stale: 1`、`ok: false`（`disk-e2e-review` 红），恢复修复后 `stale: 0`、`ok: true`，整轮 `error: None`。
+  - 回放固定装置改成与宿主一致：`moved` 返回键字符串；`test/browser/check.mjs` 的「the moved file leaves the list」在旧的 `.key` 读法下红、修复后绿（78 条全过）。
+
+## 磁盘：重载插件之后，扫描结果和模型说明还在
+
+- 触发：磁盘页扫完 600 行、模型逐条说明过之后，插件一重载（宿主重启、装新版）就全没了；再扫一次是 600 行、再让模型看一遍是又一次账单。
+- 修法：新增 `lib/disk-state.js`（`encodeDiskState`/`decodeDiskState`/`saveDiskState`/`loadDiskState`，行数上限 2000、已看上限 20000），`lib/index.js` 在扫描、删除、模型每批、结束处保存，启动时并回状态；写盘先写 `.tmp` 再改名。
+- 验证：
+  - `test/disk-state.mjs` 20 项（往返、坏 JSON、缺字段行、未知档、上限、真实保存与覆盖）。
+  - 真实宿主两次重载：第一次 `diskAtLoad.saved: false`（首跑），跑完写出 1136 字节的 `disk-state.json`；第二次重载 `diskAtLoad { rows: 3, scannedAt: 1797156732106, saved: true }`，`error: None`。
+
+## 磁盘：危险档没勾确认时，确认按钮不能是「点了没反应」
+
+- 触发：选中的文件里有危险档时，确认框要求勾选「我确认这些文件可以移除」，但「移到回收站」按钮一直可点；`doDiskClean` 在未勾选时直接 `return`，用户看到的是按钮点了完全没反应——没有任何提示说明还差一步。
+- 修法：`Modal` 增加 `confirmDisabled`，磁盘确认框传 `dialog.danger > 0 && !diskAck`，按钮变灰且不可点。
+- 验证：回放新增 `DISK_STATE=danger`（返回真实形状的 `moved: keys`）；`test/browser/check.mjs` 用 DevTools 协议勾「全选 危险」、打开确认框，断言按钮 `disabled === true`，勾选后 `disabled === false`，再确认后提示「已移到回收站：1 个文件」并消失。反向：把 `confirmDisabled` 改回 `false`，「cannot be confirmed」那条变红。
+
+## 磁盘：第四层以下的文件夹不能在页面上凭空消失
+
+- 触发：扫描只有 4 层，第 5 层及更深的文件既不列出、也不说明；页面上只看到「扫完了，就这些」，用户以为那里没有东西。真实 `%TEMP%` 里 `app/cache/v2/blob/x.dat` 这种结构很常见。
+- 修法：`scanRoots` 数出「到了深度上限、没有继续往下走」的文件夹个数（`deeper`），随扫描结果返回；`/disk/status` 带上它，页面写「还有 N 个文件夹在第五层或更深，这一版没有往下看；要清它们，把那个文件夹直接加进上面的列表。」
+- 验证：`test/disk.mjs` 的固定装置本来就在第 5 层埋了 `buried.log`，新增断言 `deeper >= 1`；把计数那行删掉后该断言红（`[0]`），恢复后绿（69 项全过）。回放固定装置 `deeper: 2`，`test/browser/check.mjs` 断言这句中文出现且数字正确；全量回放与跨平台守卫（10 个测试 + 11 个 lib）均通过。
+
+## 磁盘：把目录全删光之后，「用默认目录」不能反过来要目录
+
+- 触发：在磁盘页把四个目录逐个移除，只剩一句「还没有目录，添加一个或点『用默认目录』」；点「用默认目录」，回答却是「先添加至少一个目录」——同一个页面既说可以拿默认值，又要求先填一个。
+- 原因：`scanDisk(null)` 把 null 当成「用当前列表」，而当前列表正是空的。
+- 修法：`rootsArg === null` 时先 `GET /disk/roots` 向宿主取默认目录再扫描；返回的目录同时回填到页面的目录条上。
+- 验证：回放新增 `DISK_EMPTY=1`（`/disk/status` 未扫描、`/disk/roots` 给默认目录）；`test/browser/check.mjs` 打开磁盘页 → 逐个点「移除」清空 → 断言出现「还没有目录」→ 点「用默认目录」→ 断言没有「先添加至少一个目录」、目录条重新出现、列表真的扫出来。把 `rootsArg === null` 分支关掉后这三条同时变红，恢复后全绿。
+
+## 磁盘：模型把答案写成列表/粗体时，说明不能丢
+
+- 触发：提示词要求每行 `#编号 S|M|D 说明`，但模型常写成 `- #7 D：…`、`**#8** S …`、`## 9 M …`、`#10、S …`。解析器只认裸 `#7 D …`，其余整行丢弃——那一行是付过钱的说明，页面上只会变成「N 条没有说明」。
+- 修法：解析前去掉强调符（`**`/`__`/反引号）和行首的列表/标题装饰（`-`、`*`、`>`、`•`、`#`），编号与会话字母之间允许 `、`、`)`、全角括号；仍然要求有说明文字，`#12 S` 这种仍然丢弃。
+- 验证：`test/disk.mjs` 新增七条断言（项目符号、粗体编号、`##` 标题、`、` 分隔、`# 11` 空格、无说明仍丢弃、散文里的数字不当答案）。改前这七条红六条；改后全绿，回放与 messages 仍全绿。
+
+## 磁盘：「继续看后面的文件」之后，token 账单不能凭空消失
+
+- 触发：模型说明完第一批，页面写着「这次用了 2,580 tokens，N 个文件有说明」；点「继续看后面的文件」，宿主重建列表时把 `review` 摘要置空，这一行就没了——说明还在每一行上，用户却看不到自己花过多少。
+- 修法：`lib/client.js` 的 `scanDisk` 在 `more` 分支保留上一份 `review`，并按合并后的行重新数 `reviewed`；重新扫描（非 more）仍然清空。
+- 验证：回放的「继续看」回答改为 `review: null`（照宿主行为）；`check.mjs` 在点之前断言屏幕上有「这次用了 2,580 tokens」，点完之后再断言这一行还在。改前这条红、改后全绿，其余回放与 `test/disk.mjs` 不受影响。
+
+## 磁盘：「继续看」拼出 640 项之后，「全选」移不动
+
+- 触发：目录里 640 个文件；第一遍 600 项、点「继续看」补到 640 项；全选 → 「移到回收站」被判「一次最多处理 600 个文件」——插件拒绝移动它自己刚拼出来的列表。
+- 原因：`/disk/delete` 用扫描上限 `MAX_ENTRIES`（600）当单次移动上限；分批查询让页面上的行数超过单次扫描上限。
+- 修法：把删除上限改为移动层自己的 `MAX_BATCH`（5000，回收站每批的上限）；`lib/client.js` 的兜底文案同步为 5000；`test/disk.mjs` 增加一条关系断言 `MAX_MOVE_BATCH > MAX_ENTRIES`（旧值 600 > 600 为假）。
+- 验证（真宿主，2026-12-13T16:04:43Z，ms 158746，error None）：新增自测 `disk-e2e-more`——建 640 个文件 → 第一遍 600 项 `truncated: true` → `more: true` 补到 640 项、重复 0、`truncated: false` → 一次删除 640 个：`moved: 640`、`left: 0`。同一轮里原有 `disk-e2e`（3 个文件删除并恢复）、`disk-e2e-cap`（510 个）、`disk-e2e-review`（真模型 5 条说明、1280 tokens）全部通过。
+
+## 深度清理：被丢弃的建议只列前 8 条，不说还有几条
+
+- 触发：模型一次给了 12 条没通过安全校验的建议；页面折叠区写「另有 12 条建议没通过安全校验，已丢弃」，展开却只列 8 行，剩下 4 条无声消失。
+- 原因：`extra.rejected.slice(0, 8)` 没有余数提示（旁边的 `extra.sweep` 早就有「… 其余 N 项」）。
+- 修法：`lib/client.js` 在 8 行之后补「… 其余 N 条同样已丢弃」。
+- 验证（无头回放，`EXTRA=1` 固定装置改为 12 条被丢弃建议）：新增断言「其余 4 条同样已丢弃」。改之前该断言红（`FAIL the rejected list tells the user how many it is not showing`），改之后全绿；`node test/messages.mjs` 91/91、`scripts/preflight.mjs` 通过。
+
+## 深度清理：目录全删光后「用默认目录」
+
+（见前一轮：`DISK_EMPTY=1` 回放，先红后绿。）
+
+## 深度清理：没通过校验的清单只列 50 条
+
+- 触发：模型一次提到 60 个没通过校验的文件；折叠区标题写「模型提到但没通过校验的 60 项」，展开只有 50 行，其余 10 条无声消失。
+- 修法：`lib/client.js` 在 50 行之后补「… 其余 N 条没有列出」。
+- 验证（无头回放，新增 `REJ=1` 固定装置：60 条被丢弃建议）：断言「其余 10 条没有列出」；改前红（`FAIL the validation fold says how many rows it hides`），改后全绿。
+
+## 磁盘清理：重新扫描清空前先说清楚
+
+- 触发：列表里已有 600 项、模型也写了说明（花过 token），点「重新扫描」会直接从目录重来，旧列表和说明无声消失；「用默认目录」同样。
+- 修法：`lib/client.js` 新增 `askDiskScan`：已有扫描结果时先弹确认框，写明「当前看过 N 个文件，其中 M 个有模型说明」，确认后才重新扫描；`/disk/scan` 本身不变。
+- 验证（CDP 回放，`DISK_MORE=1` 页面）：点磁盘面板的「重新扫描」后断言出现「已看过的文件和模型的说明会被清空」。把 `onScan` 临时换回 `scanDisk` 反向验证，该断言红（`FAIL a rescan warns that it clears the list and the paid-for notes`），换回后全绿。
+
+## 磁盘清理：以「.」开头的目录被跳过，但页面不说
+
+- 触发：扫描一个放着 `.venv/`（20 KB 以上文件）的目录；`.venv` 不展开（避免把整个工具链当垃圾），但「跳过的目录」一栏什么都没有，列表看起来是完整的。
+- 修法：`lib/disk.js` 统计被跳过的隐藏目录，扫完追加一条 `{ reason: 'skipped hidden folders', count: N }`；`lib/client.js` 允许无 `path` 的警告并映射成「跳过了隐藏目录（以「.」开头，没有展开）（N 个）」；`lib/disk-state.js` 持久化时保留这类无路径警告（之前按 `path` 过滤会整条丢掉）。
+- 验证：`test/disk.mjs` 新增「隐藏目录不展开」「并且页面被告知跳过了几个」两条，改前第二条红（`[[]]`），改后 `disk OK`；`test/disk-state.mjs` 新增无路径警告的存取往返（22 checks）；`test/messages.mjs` 92/92 映射；CDP 回放 `tab regression check OK`；`scripts/preflight.mjs` 通过。
+
+## 磁盘清理：两个窗口同时点「开始扫描」
+
+- 触发：大目录一次扫描要一两秒；两个设置页窗口（或旧标签页）各点一次，两次遍历并发跑，后结束的那次把前一次的列表、「已看过」集合和 token 一起覆盖。失败的一方页面上的 token 已过期，勾选删除只会得到「这份列表在别处刷新过了」。
+- 修法：`lib/disk.js` 新增 `beginScan(state)`/`endScan(state)`，扫描路由在 `scanDiskRoots` 前后加锁，第二次请求直接 409「a disk scan is already running」，页面映射成「正在扫描，等这一轮走完再试」。
+- 验证：`test/disk.mjs` 三条断言（能开始、第二次被拒、结束后能再开始）。反向验证：把 `if (d.scanning) return false` 改成恒假 → 第二条红（`✗ a second scan is refused while the first is running`），恢复后 `disk OK`；messages 93/93；CDP 回放、preflight、contract、route-fields 全绿。
+
+### 磁盘：从报告页删掉的文件不再留在磁盘列表里
+
+报告页和深度页删除走的是同一个回收站，但只清了报告/建议列表。磁盘页因此还列着已经在回收站里的文件，点删除才会被拒绝（“the file is gone”），在用户看来就是“清不掉”。
+
+- 单元测试：`test/disk.mjs` 两条——`dropRowsByPath` 只丢掉被删的两条中的一条，空路径列表不改变列表。实现前导入不存在，测试直接红。
+- `forgetPaths` 在清完报告和深度列表后清 `state.disk.rows`（按 `normKey` 比对），同时把 `review.reviewed` 重算为剩余行里已说明的数量，变化时落盘。
+- 回放：原有 79 条断言全过；`node test/messages.mjs`、`node scripts/preflight.mjs` 通过。
+
+### 磁盘：小文件不再无声无息地消失
+
+小于 4 KB 的文件不单独列出（清理它们没有意义，一次删除成千上万个反而危险），但之前连数量都不说：一个塞满碎文件的临时目录扫完之后看起来“没有可清理的东西”。
+
+- 单元测试：`test/disk.mjs` 同一目录放一个 1 字节文件和一个 5 KB 文件，断言列表只有大文件、并且警告里有 `skipped small files: 1`。实现前是 `✗ ... [[]]`。
+- 页面把这条原因译成“跳过了小于 4 KB 的小文件（太碎，没有逐个列出）”，和其它计数型警告一起显示。
+- 回放、契约、route-fields、preflight 全绿。
+
+### 插件在宿主重启的窗口里不再自己制造一次致命错误
+
+2026-12-12 18:48 和 19:00（本地时间）宿主进程两次以 `DesktopHostFatalError: cannot create effect on inactive context` 退出，所有插件随之消失。栈全部落在宿主侧：`installOperationDiagnostics (dsh-desktop-host/lib/index.js:308)` → `ctx.on(...)` → cordis `Fiber.effect` 抛 `INACTIVE_EFFECT`；紧挨着的操作日志是 `include:sweeper` 连续 enable/disable（触发宿主重启）。也就是说这不是插件代码抛的错，而是宿主启动时在已失效的 context 上注册监听。
+
+插件侧仍有同形状的位置：`ctx.inject(['webServer'], cb)` 的回调可能在卸载之后才到，`inner.effect(...)` 同样会抛 `INACTIVE_EFFECT`，在桌面宿主里同样致命。改法：`lib/index.js` 新增导出 `safeEffect(inner, fn, label)`——`inner.fiber.uid === null` 时直接不创建；创建时吞掉 `INACTIVE_EFFECT`（按 code 或 message），其它错误照常抛出；路由只在 effect 真正建好后写进 `state.routes`。
+
+- 新增 `test/inject.mjs`（7 条）：活动 context 正常创建且保留 label；已 dispose 的 fiber 一次都不调用 `effect`；`INACTIVE_EFFECT` 与纯 message 形态都被吞；`EADDRINUSE` 照抛；没有 `fiber` 的旧宿主行为不变。
+- 接入 CI（语法检查 + 测试串联）与 `package.json` 的 `inject` 脚本。
+- 全量本地验证：`node test/inject.mjs`、`scripts/preflight.mjs`（10 test + 11 lib）、`test/messages.mjs` 94/94、`test/route-fields.mjs`、`test/disk-state.mjs`（22）、`test/disk.mjs` 全绿。
+- 反向验证：把 `safeEffect` 的 `fiber.uid === null` 判断删掉，第二条立刻红（`✗ disposed fiber creates nothing`）；把 catch 里的判断改成恒假，第三、四条红。
+- 未解决：宿主那处 `installOperationDiagnostics` 在当前安装（`@deepseek-ai/dsh-desktop 0.2.2-rc.5`，app.asar 2026-11-18）里仍是裸 `ctx.on`，需要官方新版才能真修；插件侧只能保证自己不再添一把火。
+
+### 磁盘：已经不存在的文件点删除后不再留在列表里
+
+两个窗口同时开着磁盘页时，A 把文件移进回收站，B 的那一行还在：点删除，宿主拒绝得没错（“the file is gone”），但行留在原地，点几次都一样；系统临时清理器移走文件也一样。之前的「报告页删除同步」只覆盖本进程内的删除，覆盖不到这两种情况。
+
+- 新增 `dropRowsByKeys(rows, keys)`（`lib/disk.js`），按 key 丢掉已经被证明不存在的行；`test/disk.mjs` 两条（只丢命中项、空列表不动），实现前导入即红。
+- `/disk/delete` 收集 `vanished`（lstat 失败的那些），把行丢掉、重算 `review.reviewed`、落盘；响应新增 `gone: [...]`，提前返回（全被拒）和正常返回都带。
+- 页面把 `gone` 并进要移除的集合，并把提示从「N 个没移动」改成「N 个文件已经不在磁盘上了，已从列表里移除」——安全拒绝和文件本来就不在了，是两件事。
+- 回放：`DISK_STATE=vanished` 新 fixture（`refused` + `gone` 同 key），三条断言（文案点名“已经不在了”、行不必重扫就消失、档位计数跟随宿主重算）；全量回放通过（含新增 3 条）。
+- 反向验证（宿主）：把 `forgetGoneRows` 里的 `dropRowsByKeys` 去掉，三条单测立刻红（行还在、计数没重算、未知 key 也变成“改动过”）；恢复后 `disk OK`。页面侧由回放三条断言正向覆盖。
+
+### 磁盘：另一个窗口先删时，这一页也不会再列出那个文件
+
+上一节修的是宿主能证明“文件不在了”（`res.gone`）。还有一条路：两个窗口都开着磁盘页，A 先删，B 再点同一个文件——宿主此时已经没有这一行，于是拒绝成「not in the current disk list」。B 的页面把这条按“安全拒绝”显示，行也留着，直到重扫。
+
+- 页面把 `refused` 里原因为 `not in the current disk list` 的 key 归入“已经不在了”，与 `res.gone` 合并计数；提示沿用「N 个文件已经不在磁盘上了，已从列表里移除」，行随之消失。
+- 回放：`DISK_STATE=staleList` 新 fixture（只回 `refused`、`gone` 为空），两条断言（点名“已经不在了”、行消失）。
+- 反向验证：去掉客户端对 `staleKeys` 的合并 → 两条断言红（提示退化成「1 个没移动」、行还在）。
+
+### 回放测试不再把 Chrome 配置目录留在仓库里
+
+`test/browser/check.mjs` 每开一个无头页面就建一个 `.chrome-*` 配置目录，之前从不删除。被中断的运行（超时、Ctrl+C、磁盘写满）会把目录留下，一次约 11 MB；这个仓库的 `test/browser` 因此累积到 **40 GB**，并直接触发过一次 `ENOSPC`（2026-12-14 17:34 的回放失败：`chrome\browser\process_singleton_win.cc:286] Lock file can not be created: 磁盘空间不足`）。
+
+- 每个配置目录登记进 `profiles`，`openPage().close()` 现在**等 Chrome 退出后**再删（Windows 上进程没退时目录仍被锁）；`dumpDom` 在 `close` 事件里删。
+- 进程退出时统一 `SIGKILL` 子进程并删目录；启动时回收 2 小时前遗留的 `.chrome-*`（只认这一前缀，不碰别的文件）。
+- 验证：跑完整回放后 `ls -d test/browser/.chrome-*` 为 0；改动前同样一次运行会留下几十上百个目录。清理前 `df` 显示 D: 剩 192 KB，清理后 41 GB。

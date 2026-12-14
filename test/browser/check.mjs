@@ -8,11 +8,52 @@
 
 import { spawn } from 'node:child_process'
 import * as http from 'node:http'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+
+// Every headless run gets its own Chrome profile. Chrome never deletes them,
+// and a run that is interrupted (Ctrl+C, a killed job, a full disk) leaves the
+// profile behind — thousands of 11 MB directories, which is how this checkout
+// once reached 40 GB. The set below is removed on close and on exit; the reaper
+// covers the runs that never got to either.
+const profiles = new Set()
+const children = new Set()
+const profilePath = (tag) => {
+  const dir = path.join(here, '.chrome-' + tag + '-' + process.pid + '-' + Math.random().toString(36).slice(2, 7))
+  profiles.add(dir)
+  return dir
+}
+const dropProfile = (dir) => {
+  profiles.delete(dir)
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 2 }) } catch { /* chrome may still hold it */ }
+}
+const reapOldProfiles = () => {
+  let names = []
+  try { names = readdirSync(here) } catch { return 0 }
+  const cutoff = Date.now() - 2 * 60 * 60 * 1000
+  let removed = 0
+  for (const name of names) {
+    if (!name.startsWith('.chrome-')) continue
+    const dir = path.join(here, name)
+    try {
+      if (statSync(dir).mtimeMs < cutoff) { rmSync(dir, { recursive: true, force: true, maxRetries: 1 }); removed++ }
+    } catch { /* in use or already gone */ }
+  }
+  return removed
+}
+const reaped = reapOldProfiles()
+if (reaped) console.log('reaped ' + reaped + ' leftover Chrome profile(s)')
+process.on('exit', () => {
+  // Chrome releases a profile's files only after it exits; kill first so the
+  // removal below is not fighting open handles.
+  for (const child of children) { try { child.kill('SIGKILL') } catch { /* already gone */ } }
+  for (const dir of profiles) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ } }
+})
+
+
 const PORT = Number(process.env.PORT || 8799)
 const URL = `http://127.0.0.1:${PORT}/?mode=review&stop=2500`
 const BUDGET = 20000
@@ -52,22 +93,33 @@ const ok = (cond, msg) => (cond ? console.log('PASS ' + msg) : (fails.push(msg),
 
 function dumpDom(url) {
   return new Promise((resolve, reject) => {
+    const profile = profilePath('dump')
     const p = spawn(chrome, [
       '--headless=new',
       '--disable-gpu',
       '--no-first-run',
       '--no-sandbox',
-      `--user-data-dir=${path.join(here, '.chrome-' + process.pid + '-' + Math.random().toString(36).slice(2, 7))}`,
+      `--user-data-dir=${profile}`,
       `--virtual-time-budget=${BUDGET}`,
       '--dump-dom',
       url,
     ], { stdio: ['ignore', 'pipe', 'pipe'] })
-    let out = ''
-    let err = ''
-    p.stdout.on('data', (b) => (out += b))
-    p.stderr.on('data', (b) => (err += b))
-    p.on('error', reject)
-    p.on('close', () => (out ? resolve(out) : reject(new Error('chrome gave no DOM: ' + err.slice(0, 300)))))
+    children.add(p)
+    // Collect raw chunks and decode once: joining strings chunk by chunk cuts
+    // a multi-byte Chinese character in half whenever the pipe splits it, and
+    // the dump then ends in "\uFFFD" for a page that is perfectly fine.
+    const chunks = []
+    const errChunks = []
+    p.stdout.on('data', (b) => chunks.push(b))
+    p.stderr.on('data', (b) => errChunks.push(b))
+    p.on('error', (err) => { dropProfile(profile); reject(err) })
+    p.on('close', () => {
+      children.delete(p)
+      dropProfile(profile)
+      const out = Buffer.concat(chunks).toString('utf8')
+      const err = Buffer.concat(errChunks).toString('utf8')
+      return out ? resolve(out) : reject(new Error('chrome gave no DOM: ' + err.slice(0, 300)))
+    })
   })
 }
 
@@ -231,7 +283,24 @@ try {
     const xd = await dumpDom(`http://127.0.0.1:${PORT + 5}/?mode=extra&stop=6000`)
     const xt = xd.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
     ok(/清理模型建议的文件/.test(xt), 'model proposals ask before moving files')
+    ok(/其余 4 条同样已丢弃/.test(xt), 'the rejected list tells the user how many it is not showing')
   } finally { extraServer.kill() }
+
+  // The validation fold caps its list. A cap the page does not admit is the
+  // same lie as a truncated scan.
+  const rejServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: { ...process.env, PORT: String(PORT + 6), REJ: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let rejReady = false
+  rejServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) rejReady = true })
+  try {
+    for (let i = 0; i < 50 && !rejReady; i++) await wait(100)
+    if (!rejReady) throw new Error('rejected replay server did not start')
+    const rd = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=deep&stop=7000`)
+    const rt = rd.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/其余 10 条没有列出/.test(rt), 'the validation fold says how many rows it hides')
+  } finally { rejServer.kill() }
 
   // A restarted host forgets the job. The panel must say so instead of sitting
   // on "分析中…" with a frozen bar forever.
@@ -291,9 +360,61 @@ try {
     ok(/删除前请逐条确认/.test(diskText), 'the dangerous section warns before anyone selects it')
     ok(/类型不明，删之前先确认/.test(diskText), 'a file the model has not described falls back to Chinese, not English')
     ok(/跳过的目录：D:\\gone（目录不存在）/.test(diskText), 'a skipped folder says why, in Chinese')
+    ok(/还有 2 个文件夹在第五层或更深，这一版没有往下看/.test(diskText), 'folders past the depth limit are counted, not dropped silently')
     ok(/大小未统计/.test(diskText), 'a folder of unknown size is not shown as 0 B')
     ok(/一次最多扫描 4 个目录，想加新的先移除一个/.test(diskText), 'the four-folder limit is stated, not silent')
     ok(/E:\\extra（一次最多扫描 4 个目录，这个没有扫）/.test(diskText), 'a fifth folder is reported as skipped, not dropped')
+
+    // "用默认目录" on a page with no folders: the button knows the defaults,
+    // so it must not answer "先添加至少一个目录" and do nothing.
+    const emptyServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+      env: { ...process.env, PORT: String(PORT + 11), DISK_EMPTY: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let emptyReady = false
+    emptyServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) emptyReady = true })
+    let emptyPage = null
+    try {
+      for (let i = 0; i < 50 && !emptyReady; i++) await wait(100)
+      if (!emptyReady) throw new Error('empty disk replay server did not start')
+      emptyPage = await openPage(`http://127.0.0.1:${PORT + 11}/?mode=disk&stop=6000`)
+      // The page boots asynchronously and opens the disk tab itself.
+      let before = ''
+      for (let i = 0; i < 80; i++) {
+        before = await emptyPage.evaluate('document.body.innerText')
+        if (/清理哪些目录/.test(before)) break
+        await wait(150)
+      }
+      ok(/清理哪些目录/.test(before), 'the disk page offers to choose folders')
+      // Take every folder off the list: the button still says it can use the
+      // defaults, so it has to work with the list empty.
+      for (let round = 0; round < 4; round++) {
+        const n = await emptyPage.evaluate("(() => { const bs = [...document.querySelectorAll('button')].filter((b) => (b.getAttribute('aria-label') || '').startsWith('移除 ')); bs.forEach((b) => b.click()); return bs.length })()")
+        if (!n) break
+        await wait(300)
+      }
+      const bare = await emptyPage.evaluate('document.body.innerText')
+      ok(/还没有目录/.test(bare), 'with every folder removed the page says it has none')
+      ok(!/随便删/.test(bare), 'and nothing is listed yet')
+      let clicked = false
+      for (let i = 0; i < 30 && !clicked; i++) {
+        clicked = await emptyPage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '用默认目录'); if (!b) return false; b.click(); return true })()")
+        if (!clicked) await wait(150)
+      }
+      ok(clicked, 'the defaults button is offered on a page with no folders')
+      for (let i = 0; i < 40; i++) {
+        await wait(150)
+        const t = await emptyPage.evaluate('document.body.innerText')
+        if (/随便删/.test(t)) break
+      }
+      const after = await emptyPage.evaluate('document.body.innerText')
+      ok(!/先添加至少一个目录/.test(after), 'the defaults button does not ask for a folder it was offering')
+      ok(/Temp/.test(after), 'the defaults are filled in as folders after the click')
+      ok(/随便删/.test(after), 'and the scan really ran on them')
+    } finally {
+      if (emptyPage) emptyPage.close()
+      emptyServer.kill()
+    }
 
     // A failed review used to print the host's raw English error, and the
     // "N 批没有拿到回答" line printed no reason at all.
@@ -315,6 +436,63 @@ try {
       revFailServer.kill()
     }
 
+    // More files than one pass lists: the page must say the batch is capped and
+    // offer to look further; taking that offer must show files the first pass
+    // did not, and drop the note once nothing is left.
+    if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+      const moreServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(PORT + 9), DISK_MORE: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let moreReady = false
+      moreServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) moreReady = true })
+      for (let i = 0; i < 50 && !moreReady; i++) await wait(100)
+      if (!moreReady) throw new Error('more replay server did not start')
+      const morePage = await openPage(`http://127.0.0.1:${PORT + 9}/?mode=disk&stop=6000`)
+      try {
+        const bodyText = async () => String(await morePage.evaluate('document.body ? document.body.innerText : ""'))
+        let first = ''
+        for (let i = 0; i < 100; i++) {
+          first = await bodyText()
+          if (/600 项上限/.test(first)) break
+          await wait(100)
+        }
+        ok(/这一批到 600 项上限了（累计看过 4 项）/.test(first), 'a capped batch says how many files were already shown')
+        ok(/这次用了 2,580 tokens/.test(first), 'and what the review cost is on screen before going further')
+        ok(/继续看后面的文件/.test(first), 'and offers to look further instead of stopping')
+        const picked = await morePage.evaluate("(() => { const b = document.querySelector('input[type=checkbox]'); if (!b) return false; b.click(); return true })()")
+        ok(picked === true, 'a row can be selected before looking further')
+        await wait(300)
+        const withSel = await bodyText()
+        ok(/先把它们移到回收站或清除选择/.test(withSel), 'a selection stops the switch before it can throw that selection away')
+        ok(!/继续看后面的文件/.test(withSel), 'and the look-further button steps aside while rows are selected')
+        await morePage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.indexOf('清除选择') >= 0); if (b) b.click(); return !!b })()")
+        await wait(300)
+        const clicked = await morePage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.indexOf('继续看后面的文件') >= 0); if (!b) return false; b.click(); return true })()")
+        ok(clicked === true, 'the look-further button is clickable')
+        let after = ''
+        for (let i = 0; i < 60; i++) {
+          after = await bodyText()
+          if (/next-1\.tmp/.test(after) && !/600 项上限/.test(after)) break
+          await wait(100)
+        }
+        ok(/next-1\.tmp/.test(after), 'looking further lists files the first pass did not')
+        ok(!/600 项上限/.test(after), 'the cap note goes away when the folder is exhausted')
+        ok(/这次用了 2,580 tokens/.test(after), 'the token bill survives the second page instead of vanishing')
+        // A rescan starts over from the folders. The page must say that it is
+        // about to throw away everything already listed, and the notes the
+        // model was paid for, instead of doing it on one click.
+        const rescanHit = await morePage.evaluate("(() => { const b = [...document.querySelectorAll('button')].filter((x) => x.textContent.indexOf('重新扫描') >= 0).pop(); if (!b) return false; b.click(); return true })()")
+        ok(rescanHit === true, 'the rescan button exists once a list is on screen')
+        await wait(400)
+        const rescanText = await bodyText()
+        ok(/已看过的文件和模型的说明会被清空/.test(rescanText), 'a rescan warns that it clears the list and the paid-for notes')
+      } finally {
+        morePage.close()
+        moreServer.kill()
+      }
+    }
+
     // Deleting is the one action the user takes on this page that changes the
     // counts above the list. A --dump-dom run can never see what happens after
     // a click, so drive the page over the DevTools protocol instead: select the
@@ -323,6 +501,10 @@ try {
       const page = await openPage(`http://127.0.0.1:${PORT + 6}/?mode=disk&stop=6000`)
       let partial = null
       let refuseServer = null
+      let lockServer = null
+      let lockPage = null
+      let dangerServer = null
+      let dangerPage = null
       try {
         const bodyText = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
         let seen = ''
@@ -367,6 +549,9 @@ try {
         ok(after.includes('已移到回收站：1 个文件'), 'moving a file says so')
         ok(!after.includes('msi9f2'), 'the moved file leaves the list')
         ok(safeCount(after) === 1, 'the safe count follows the list: expected 1, got ' + safeCount(after))
+        ok(/清空回收站之后空间才会真正释放/.test(after), 'the page says the space is not freed until the trash is emptied')
+        ok(/去回收站/.test(after), 'and the hint links to the trash tab')
+        ok(/另有 1 个文件夹/.test(after), 'a section header counts files, and names the folders it shows')
 
         // A partial move is the normal case in a live Temp folder: one file is
         // already gone. The toast must say why the rest stayed, not just count them.
@@ -408,16 +593,248 @@ try {
           await wait(100)
         }
         ok(/已移到回收站：1 个文件/.test(partialText), 'a partial move still says what moved')
-        const skippedLine = (partialText.match(/[^\n]*被跳过[^\n]*/) || [''])[0]
-        ok(/1 个被跳过（扫描之后这个文件变了/.test(skippedLine), 'a partial move says why the rest stayed: ' + skippedLine)
+        const skippedLine = (partialText.match(/[^\n]*没移动[^\n]*/) || [''])[0]
+        ok(/1 个没移动（扫描之后这个文件变了/.test(skippedLine), 'a partial move says why the rest stayed: ' + skippedLine)
+
+        // A selected file that is already gone must not sit in the list: the page
+        // says it was removed, and the row goes away without a rescan.
+        let goneServer = null
+        let gonePage = null
+        try {
+          goneServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+            env: { ...process.env, PORT: String(PORT + 11), DISK_STATE: 'vanished' },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+          let goneReady = false
+          goneServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) goneReady = true })
+          for (let i = 0; i < 50 && !goneReady; i++) await wait(100)
+          if (!goneReady) throw new Error('vanished replay server did not start')
+          gonePage = await openPage(`http://127.0.0.1:${PORT + 11}/?mode=disk&stop=6000`)
+          const goneText = async () => String(await gonePage.evaluate('document.body ? document.body.innerText : ""'))
+          for (let i = 0; i < 100; i++) {
+            if ((await goneText()).includes('msi9f2')) break
+            await wait(100)
+          }
+          await gonePage.evaluate(`(() => {
+            const row = [...document.querySelectorAll('input[type=checkbox]')].find((b) => !b.getAttribute('aria-label'))
+            if (row) row.click()
+            return 'ok'
+          })()`)
+          await gonePage.evaluate(`(() => {
+            const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          await gonePage.evaluate(`(() => {
+            const d = document.querySelector('[role=dialog]')
+            const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          let goneAfter = ''
+          for (let i = 0; i < 60; i++) {
+            goneAfter = await goneText()
+            if (/已经不在磁盘上/.test(goneAfter)) break
+            await wait(100)
+          }
+          ok(/1 个文件已经不在磁盘上了，已从列表里移除/.test(goneAfter), 'a vanished file is named as gone, not as refused')
+          ok(!goneAfter.includes('msi9f2'), 'and its row leaves the list without a rescan')
+          ok(safeCount(goneAfter) === 1, 'the safe count follows the host recount: expected 1, got ' + safeCount(goneAfter))
+        } finally {
+          if (gonePage) await gonePage.close()
+          if (goneServer) goneServer.kill()
+        }
+
+        // The same file can also be moved by a second window: the host has no
+        // row left and refuses with "not in the current disk list". The page
+        // must drop it as gone too, not present it as a safety refusal.
+        let staleServer = null
+        let stalePage = null
+        try {
+          staleServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+            env: { ...process.env, PORT: String(PORT + 12), DISK_STATE: 'staleList' },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+          let staleReady = false
+          staleServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) staleReady = true })
+          for (let i = 0; i < 50 && !staleReady; i++) await wait(100)
+          if (!staleReady) throw new Error('stale-list replay server did not start')
+          stalePage = await openPage(`http://127.0.0.1:${PORT + 12}/?mode=disk&stop=6000`)
+          const staleText = async () => String(await stalePage.evaluate('document.body ? document.body.innerText : ""'))
+          for (let i = 0; i < 100; i++) {
+            if ((await staleText()).includes('msi9f2')) break
+            await wait(100)
+          }
+          await stalePage.evaluate(`(() => {
+            const row = [...document.querySelectorAll('input[type=checkbox]')].find((b) => !b.getAttribute('aria-label'))
+            if (row) row.click()
+            return 'ok'
+          })()`)
+          await stalePage.evaluate(`(() => {
+            const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          await stalePage.evaluate(`(() => {
+            const d = document.querySelector('[role=dialog]')
+            const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          let staleAfter = ''
+          for (let i = 0; i < 60; i++) {
+            staleAfter = await staleText()
+            if (/已经不在磁盘上/.test(staleAfter)) break
+            await wait(100)
+          }
+          ok(/1 个文件已经不在磁盘上了/.test(staleAfter), 'a file another window moved first is also named as gone: ' + staleAfter.slice(0, 120))
+          ok(!staleAfter.includes('msi9f2'), 'and its stale row leaves this page too')
+        } finally {
+          if (stalePage) await stalePage.close()
+          if (staleServer) staleServer.kill()
+        }
+
+        // A move can fail after every check passed (a locked file). The toast
+        // must count it and name it, otherwise "1 moved" reads as "all moved".
+        lockServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+          env: { ...process.env, PORT: String(PORT + 9), DISK_STATE: 'partialMove' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let lockReady = false
+        lockServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) lockReady = true })
+        for (let i = 0; i < 50 && !lockReady; i++) await wait(100)
+        if (!lockReady) throw new Error('locked-move replay server did not start')
+        lockPage = await openPage(`http://127.0.0.1:${PORT + 9}/?mode=disk&stop=6000`)
+        const lockTextOf = async () => String(await lockPage.evaluate('document.body ? document.body.innerText : ""'))
+        for (let i = 0; i < 100; i++) {
+          if ((await lockTextOf()).includes('msi9f2')) break
+          await wait(100)
+        }
+        await lockPage.evaluate(`(() => {
+          const boxes = [...document.querySelectorAll('input[type=checkbox]')]
+          const row = boxes.find((b) => !b.getAttribute('aria-label'))
+          if (row) row.click()
+          return 'ok'
+        })()`)
+        await lockPage.evaluate(`(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        await lockPage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        let lockText = ''
+        for (let i = 0; i < 60; i++) {
+          lockText = await lockTextOf()
+          if (lockText.includes('已移到回收站')) break
+          await wait(100)
+        }
+        const lockLine = (lockText.match(/[^\n]*没移动[^\n]*/) || [''])[0]
+        ok(/1 个没移动（还有程序在用这个文件/.test(lockLine), 'a move that failed after the checks is counted and explained: ' + lockLine)
+
+        // A row the model called dangerous needs the acknowledgement box.
+        // The confirm button used to look active and silently do nothing:
+        // doDiskClean returns early when the box is unticked, with no feedback.
+        dangerServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+          env: { ...process.env, PORT: String(PORT + 10), DISK_STATE: 'danger' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let dangerReady = false
+        dangerServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) dangerReady = true })
+        for (let i = 0; i < 50 && !dangerReady; i++) await wait(100)
+        if (!dangerReady) throw new Error('danger replay server did not start')
+        dangerPage = await openPage(`http://127.0.0.1:${PORT + 10}/?mode=disk&stop=6000`)
+        const dangerTextOf = async () => String(await dangerPage.evaluate('document.body ? document.body.innerText : ""'))
+        for (let i = 0; i < 100; i++) {
+          if ((await dangerTextOf()).includes('合同扫描件')) break
+          await wait(100)
+        }
+        const pickedDanger = await dangerPage.evaluate(`(() => {
+          const box = [...document.querySelectorAll('input[type=checkbox]')].find((b) => (b.getAttribute('aria-label') || '') === '全选 危险')
+          if (!box) return 'no danger select-all'
+          box.click()
+          return 'ok'
+        })()`)
+        ok(pickedDanger === 'ok', 'the dangerous section can be selected at once: ' + pickedDanger)
+        await dangerPage.evaluate(`(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        const beforeAck = await dangerPage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          if (!d) return { error: 'no dialog' }
+          const b = [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          return { disabled: b ? b.disabled : null, hasBox: !!d.querySelector('input[type=checkbox]') }
+        })()`)
+        ok(beforeAck.disabled === true, 'a dangerous move cannot be confirmed before the box is ticked: ' + JSON.stringify(beforeAck))
+        await dangerPage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const box = d && d.querySelector('input[type=checkbox]')
+          if (box) box.click()
+          return 'ok'
+        })()`)
+        const afterAck = await dangerPage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          return b ? b.disabled : null
+        })()`)
+        ok(afterAck === false, 'ticking the box enables the confirm button')
+        await dangerPage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        let dangerText = ''
+        for (let i = 0; i < 60; i++) {
+          dangerText = await dangerTextOf()
+          if (dangerText.includes('已移到回收站')) break
+          await wait(100)
+        }
+        const movedLine = (dangerText.match(/已移到回收站[^\n]*/) || [''])[0]
+        ok(/已移到回收站：1 个文件/.test(movedLine), 'after acknowledging, the dangerous file moves: ' + movedLine)
+        ok(!/合同扫描件\.pdf/.test(dangerText), 'and leaves the list')
       } finally {
         if (partial) partial.close()
+        if (lockPage) lockPage.close()
+        if (lockServer) lockServer.kill()
+        if (dangerPage) dangerPage.close()
+        if (dangerServer) dangerServer.kill()
         if (refuseServer) refuseServer.kill()
         page.close()
       }
     } else {
       console.log('SKIP: clicking needs Node 21+ (WebSocket); set NODE to the bundled v24 to run it')
     }
+    // A review that was stopped part-way leaves some files described and the
+    // rest without a note. Offering "让模型说明" again would re-read (and
+    // re-bill) the finished ones; the button must offer only the rest.
+    // Chrome sometimes ends the dump before the first fetch lands (the page
+    // is otherwise identical): retry a couple of times before believing it.
+    let resumeText = ''
+    for (let i = 0; i < 3; i++) {
+      const resumeDom = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=disk&resume=1&stop=6000`)
+      resumeText = resumeDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+      if (/继续让模型说明/.test(resumeText)) break
+      await wait(300)
+    }
+    ok(/继续让模型说明（还剩 1 个）/.test(resumeText), 'a stopped review offers to finish the files without a note')
+    ok(/5 个已经有说明/.test(resumeText), 'and says how many already have one')
+
+    // Skipped folders: three named, the rest counted — not "3 … 等 5 个".
+    const warnDom = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=disk&warn=1&stop=6000`)
+    const warnText = warnDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/还有 2 个没有列出/.test(warnText), 'skipped folders say how many were hidden, not the total')
+
+    // First visit: no scan yet, so explain that instead of three empty sections.
+    const freshDom = await dumpDom(`http://127.0.0.1:${PORT + 6}/?mode=disk&fresh=1&stop=6000`)
+    const freshText = freshDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/还没有扫描过磁盘/.test(freshText), 'a disk page that has never scanned says so')
   } finally {
     diskServer.kill()
   }
@@ -431,9 +848,11 @@ try {
 // A live page, so a check can click and then read the state that follows. The
 // DOM dumps below are frozen at load; this is the only way to see an update.
 async function openPage(url) {
-  const profile = path.join(here, '.chrome-cdp-' + process.pid + '-' + Math.random().toString(36).slice(2, 7))
+  const profile = profilePath('cdp')
   const p = spawn(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-sandbox',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  children.add(p)
+  p.on('close', () => children.delete(p))
   let wsUrl = ''
   p.stderr.on('data', (b) => {
     const m = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+)/.exec(String(b))
@@ -473,9 +892,18 @@ async function openPage(url) {
   }
   return {
     evaluate,
+    // Waits for Chrome to exit before deleting the profile: on Windows the
+    // directory stays locked until the process is really gone, so removing it
+    // right after kill() leaves another 11 MB behind on every run.
     close() {
       try { ws.close() } catch { /* already closed */ }
-      try { p.kill() } catch { /* already gone */ }
+      return new Promise((resolve) => {
+        const done = () => { dropProfile(profile); resolve() }
+        if (p.exitCode !== null) return done()
+        p.once('close', done)
+        try { p.kill() } catch { done() }
+        setTimeout(done, 3000).unref()
+      })
     },
   }
 }

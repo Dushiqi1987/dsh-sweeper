@@ -1,0 +1,9 @@
+disk: a file that is already gone leaves the list
+
+/disk/delete refused a selected file whose lstat failed, which is right, but
+kept the row: the page kept offering a file that no longer exists, and every
+click answered "the file is gone" until a rescan.
+
+The route now collects the keys it proved gone, drops them from state.disk
+(recounting the notes), saves, and answers with gone: [...]; the page drops
+the same keys and says they are gone instead of calling them skipped.

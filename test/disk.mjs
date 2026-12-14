@@ -6,14 +6,17 @@
  */
 
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 
 const {
   classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots, splitRoots,
-  askBatch, reviewRows,
+  askBatch, reviewRows, ageDays, reviewableRows, unreviewedRows, appendRows, mergeReviewed,
+  beginScan, endScan, dropRowsByPath, dropRowsByKeys, forgetGoneRows, MAX_ENTRIES,
 } = await import('../lib/disk.js')
+const { MAX_BATCH: MAX_MOVE_BATCH } = await import('../lib/trash.js')
 
+const ROOT = sep === '\\' ? 'C:\\' : '/'
 const fails = []
 const check = (name, ok, detail) => {
   if (ok) console.log('  ✓ ' + name)
@@ -26,14 +29,14 @@ const check = (name, ok, detail) => {
   const now = Date.now()
   const old = now - 3 * day
   const temp = join(tmpdir(), 'sweeper-disk-fixture.tmp')
-  check('a .log file is safe', classify('C:\\x\\y\\app.log', { size: 9000, mtime: old }, now).tier === 'safe')
-  check('a .tmp file is safe', classify('C:\\x\\y\\a.tmp', { size: 9000, mtime: now }, now).tier === 'safe')
-  check('thumbnails are safe', classify('C:\\x\\Thumbs.db', { size: 9000, mtime: old }, now).tier === 'safe')
-  check('a zip is moderate', classify('C:\\x\\y\\backup.zip', { size: 9000, mtime: old }, now).tier === 'moderate')
-  check('a document is danger', classify('C:\\x\\y\\report.docx', { size: 9000, mtime: old }, now).tier === 'danger')
-  check('a photo is danger', classify('C:\\x\\y\\IMG_0001.jpg', { size: 9000, mtime: old }, now).tier === 'danger')
-  check('a cache folder is safe', classify('C:\\x\\__pycache__', { dir: true }, now).tier === 'safe')
-  check('node_modules is moderate', classify('C:\\x\\node_modules', { dir: true }, now).tier === 'moderate')
+  check('a .log file is safe', classify(join(ROOT, 'x', 'y', 'app.log'), { size: 9000, mtime: old }, now).tier === 'safe')
+  check('a .tmp file is safe', classify(join(ROOT, 'x', 'y', 'a.tmp'), { size: 9000, mtime: now }, now).tier === 'safe')
+  check('thumbnails are safe', classify(join(ROOT, 'x', 'Thumbs.db'), { size: 9000, mtime: old }, now).tier === 'safe')
+  check('a zip is moderate', classify(join(ROOT, 'x', 'y', 'backup.zip'), { size: 9000, mtime: old }, now).tier === 'moderate')
+  check('a document is danger', classify(join(ROOT, 'x', 'y', 'report.docx'), { size: 9000, mtime: old }, now).tier === 'danger')
+  check('a photo is danger', classify(join(ROOT, 'x', 'y', 'IMG_0001.jpg'), { size: 9000, mtime: old }, now).tier === 'danger')
+  check('a cache folder is safe', classify(join(ROOT, 'x', '__pycache__'), { dir: true }, now).tier === 'safe')
+  check('node_modules is moderate', classify(join(ROOT, 'x', 'node_modules'), { dir: true }, now).tier === 'moderate')
   check('a fresh temp file is not safe yet', classify(join(temp, 'new.bin'), { size: 9000, mtime: now }, now).tier === 'moderate')
   check('an empty root list has defaults', defaultRoots().length >= 1)
 }
@@ -72,6 +75,30 @@ const check = (name, ok, detail) => {
   check('an out-of-range number is ignored', bad.changed === 0)
 }
 
+// Models decorate their answer lines even when the prompt asks for a bare
+// "#3 S ..." — a bullet, bold, or a "##" heading costs a paid explanation to
+// throw away, so the same number has to survive the decoration.
+{
+  const text = [
+    '- #7 D：崩溃转储，删了可能丢诊断信息。',
+    '**#8** S 安装包残留，可以删。',
+    '## 9 M 旧照片，看你要不要。',
+    '#10、S 临时文件，可以删。',
+    '# 11 S 空日志，可以删。',
+    '#12 S',
+    '这里有 13 个文件',
+  ].join('\n')
+  const parsed = parseDiskReply(text)
+  const by = new Map(parsed.map((p) => [p.index, p]))
+  check('a bulleted answer is kept', !!by.get(7) && by.get(7).letter === 'D')
+  check('a bolded number is kept', !!by.get(8) && by.get(8).note === '安装包残留，可以删。')
+  check('a heading-style answer is kept', !!by.get(9) && by.get(9).letter === 'M')
+  check('a 、 separator is accepted', !!by.get(10))
+  check('a space after the number sign is accepted', !!by.get(11))
+  check('an answer with no sentence is still dropped', !by.get(12))
+  check('prose numbers are not mistaken for answers', parsed.length === 5, JSON.stringify(parsed.map((p) => p.index)))
+}
+
 // ── prompt ─────────────────────────────────────────────────────────────────
 {
   const prompt = buildPrompt([{ path: 'C:\\a\\b.log', size: 2048, mtime: Date.now() }], 30)
@@ -95,11 +122,15 @@ const check = (name, ok, detail) => {
   const names = out.rows.map((r) => r.path.replace(/\\/g, '/'))
   check('finds the big temp file', names.some((n) => n.endsWith('/big.log')))
   check('skips files under the minimum size', !names.some((n) => n.endsWith('/tiny.txt')))
+  check('says how many small files it skipped', (out.warnings.find((w) => /skipped small files/.test(w.reason)) || {}).count === 1, JSON.stringify(out.warnings))
   check('records the photo as danger', out.rows.find((r) => r.path.endsWith('photo.jpg'))?.tier === 'danger')
   check('does not follow the symlink', !names.some((n) => n.endsWith('/link.jpg')))
   check('stops before depth 5', !names.some((n) => n.endsWith('/buried.log')))
+  check('counts the folders it never walked', out.deeper >= 1, String(out.deeper))
   check('records node_modules as a folder', out.rows.some((r) => r.dir && r.path.endsWith('node_modules')))
-  check('counts add up', tierCounts(out.rows).safe.count + tierCounts(out.rows).moderate.count + tierCounts(out.rows).danger.count === out.rows.length)
+  const counted = tierCounts(out.rows)
+  const files = out.rows.filter((r) => !r.dir).length
+  check('counts add up over selectable files', counted.safe.count + counted.moderate.count + counted.danger.count === files, files + ' files')
 
   const capped = await scanRoots([root], { maxEntries: 1 })
   check('respects maxEntries', capped.rows.length === 1 && capped.truncated === true)
@@ -116,12 +147,24 @@ const check = (name, ok, detail) => {
   const justOver = await scanRoots([exact], { maxEntries: 2 })
   check('one file past the limit still counts as truncated', justOver.rows.length === 2 && justOver.truncated === true)
 
-  const guarded = await scanRoots([join(root, 'nope'), 'C:\\Windows', join(process.env.USERPROFILE || tmpdir(), '.dsh')], {})
+  // "Look further": a second pass skips what the page already showed and fills
+  // the cap with new files instead of repeating the same ones for ever.
+  const wide = join(root, 'wide')
+  await mkdir(wide, { recursive: true })
+  for (const n of ['a', 'b', 'c', 'd']) await writeFile(join(wide, n + '.log'), Buffer.alloc(5000))
+  const firstBatch = await scanRoots([wide], { maxEntries: 2 })
+  const seen = firstBatch.rows.map((r) => r.path)
+  const secondBatch = await scanRoots([wide], { maxEntries: 2, ignore: seen })
+  check('the next batch lists files the first batch did not', seen.length === 2 && secondBatch.rows.length === 2
+    && secondBatch.rows.every((r) => !seen.includes(r.path)))
+  check('the next batch says it is complete when nothing is left', secondBatch.truncated === false)
+
+  const guarded = await scanRoots([join(root, 'nope'), join(ROOT, 'Windows'), join(homedir(), '.dsh')], {})
   check('missing folders are reported, not fatal', guarded.warnings.some((w) => w.reason === 'not found'))
   check('windows folder is refused', guarded.warnings.some((w) => /system folder/.test(w.reason)))
   check('dsh folder is refused', guarded.warnings.some((w) => /belongs to DSH/.test(w.reason)))
   check('refused roots produce no rows', guarded.rows.length === 0)
-  const split = splitRoots(['C:/a', 'C:/b', 'C:/c', 'C:/d', 'C:/e'])
+  const split = splitRoots([join(ROOT, 'a'), join(ROOT, 'b'), join(ROOT, 'c'), join(ROOT, 'd'), join(ROOT, 'e')])
   check('a scan takes four folders and names the rest', split.take.length === 4 && split.extra.length === 1 && /e$/.test(split.extra[0]))
   await rm(root, { recursive: true, force: true })
 }
@@ -303,9 +346,139 @@ if (typeof AbortController !== 'function') {
   }
 }
 
+// A folder row used to show an invented age, and the folder itself was handed
+// to the model: tokens spent on a row the page will never let anyone select.
+{
+  const now = Date.UTC(2026, 11, 1)
+  const old = now - 5 * 864e5
+  check('a file five days old is five days old', ageDays({ path: 'a', mtime: old }, now) === 5)
+  check('a folder has no age to show', ageDays({ path: 'd', dir: true, mtime: old }, now) === null)
+  check('a row without a date shows none', ageDays({ path: 'b', mtime: 0 }, now) === null)
+  const input = [{ key: 'f1', path: 'f1' }, { key: 'd1', path: 'd1', dir: true }, { key: 'f2', path: 'f2' }]
+  const sendable = reviewableRows(input)
+  check('the model is only asked about files', sendable.length === 2 && sendable.every((r) => !r.dir))
+  const answers = [{ key: 'f1', note: 'x', reviewed: true }, { key: 'f2', note: 'y', reviewed: true }]
+  const merged = mergeReviewed(input, answers)
+  check('answers land back on their rows, folders untouched', merged.map((r) => r.note || '').join(',') === 'x,,y' && merged[1].dir === true)
+}
+
+// A root that names a file is not a folder: it used to be dropped without a
+// word, so the page looked empty instead of saying the path was wrong.
+{
+  const base = await mkdtemp(join(tmpdir(), 'dsh-sweeper-rootfile-'))
+  try {
+    const file = join(base, 'not-a-folder.txt')
+    await writeFile(file, 'x'.repeat(9000))
+    const out = await scanRoots([file], { maxEntries: 10 })
+    check('a file given as a folder is not scanned', out.rows.length === 0, out.rows.map((r) => r.path).join(','))
+    check('and the page is told why', out.warnings.some((w) => /not a folder/i.test(String(w && w.reason))), JSON.stringify(out.warnings))
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
+// The section headers promise what can be selected, and the list exists to
+// find the space: folders must not be counted, and the biggest file leads.
+{
+  const counts = tierCounts([
+    { tier: 'safe', size: 100 },
+    { tier: 'safe', size: 900, dir: true },
+    { tier: 'moderate', size: 0 },
+  ])
+  check('folders are not counted as selectable files', counts.safe.count === 1 && counts.safe.bytes === 100, JSON.stringify(counts.safe))
+  const open = [{ key: 'a', path: 'a', reviewed: true }, { key: 'b', path: 'b' }, { key: 'd', path: 'd', dir: true }]
+  const first = [{ key: 'a', path: 'a', size: 10, reviewed: true, note: 'x' }, { key: 'b', path: 'b', size: 30 }]
+  const second = [{ key: 'b', path: 'b', size: 30 }, { key: 'c', path: 'c', size: 20 }]
+  const joined = appendRows(first, second)
+  check('a later batch is added, not swapped in', joined.length === 3 && joined[0].key === 'b', joined.map((r) => r.key).join(','))
+  check('adding the same file twice keeps one row and its note', joined.filter((r) => r.key === 'b').length === 1 && first[0].note === 'x')
+  const todo = unreviewedRows(open)
+  check('only files without a note are asked again', todo.length === 1 && todo[0].key === 'b')
+
+  const base = await mkdtemp(join(tmpdir(), 'dsh-sweeper-order-'))
+  try {
+    const files = [['small.log', 5000], ['big.log', 40000], ['mid.log', 12000]]
+    for (const [name, size] of files) await writeFile(join(base, name), 'x'.repeat(size))
+    const out = await scanRoots([base], { maxEntries: 10 })
+    check('the list is biggest-first', out.rows.length === 3 && out.rows[0].size === 40000 && out.rows[2].size === 5000, out.rows.map((r) => r.size).join(','))
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
+// ── limits ─────────────────────────────────────────────────────────────────
+{
+  // "Look further" merges two batches on one page, so a selection can hold
+  // more rows than one scan lists. The mover's limit must stay above the
+  // scanner's, or "select all" is refused on the list the page just built.
+  check('one move may span several scan batches', MAX_MOVE_BATCH > MAX_ENTRIES, MAX_MOVE_BATCH + ' vs ' + MAX_ENTRIES)
+}
+
+// ── hidden folders ─────────────────────────────────────────────────────────
+{
+  // Dot folders are skipped without walking into them (a .venv can hold a
+  // whole toolchain). Silently skipping is the same lie as a short list: the
+  // page has to say that something was passed over.
+  const base = await mkdtemp(join(tmpdir(), 'dsh-sweeper-hidden-'))
+  try {
+    await mkdir(join(base, '.venv'), { recursive: true })
+    await writeFile(join(base, '.venv', 'huge.bin'), 'x'.repeat(20000))
+    await writeFile(join(base, 'keep.log'), 'x'.repeat(5000))
+    const out = await scanRoots([base], { maxEntries: 10 })
+    check('hidden folders are not walked', !out.rows.some((r) => String(r.path).includes('.venv')))
+    check('and the page is told they were skipped', out.warnings.some((w) => w && w.reason === 'skipped hidden folders' && w.count === 1), JSON.stringify(out.warnings))
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
 if (fails.length) {
   console.error('\n' + fails.length + ' disk assertion(s) failed: ' + fails.join(', '))
   process.exitCode = 1
 } else {
+  // Two clicks on a slow scan (or a second window) must not start two walks:
+  // the slower one would overwrite the newer list together with its token.
+  const st = { disk: {} }
+  check('a scan starts when nothing else is scanning', beginScan(st) === true, JSON.stringify(st.disk))
+  check('a second scan is refused while the first is running', beginScan(st) === false, JSON.stringify(st.disk))
+  endScan(st)
+  check('the guard clears when the scan finishes', beginScan(st) === true, JSON.stringify(st.disk))
+  endScan(st)
+
+  // Deleting the same file from the report or the deep tab leaves the disk
+  // tab holding a row for a file that is already in the trash: it can only be
+  // refused on the next click. Every delete path goes through forgetPaths, so
+  // the drop lives next to the other list helpers and is tested here.
+  const rowsNow = [
+    { key: 'c:\\temp\\a.tmp', path: 'C:\\Temp\\a.tmp' },
+    { key: 'c:\\temp\\b.tmp', path: 'C:\\Temp\\b.tmp' },
+  ]
+  const dropped = dropRowsByPath(rowsNow, ['C:\\Temp\\a.tmp', 'C:\\Nope\\c.tmp'])
+  check('a moved file leaves the disk list', dropped.length === 1 && dropped[0].key === 'c:\\temp\\b.tmp', JSON.stringify(dropped))
+  check('an unrelated path does not empty the list', dropRowsByPath(rowsNow, []).length === 2)
+
+  // The host learns one more thing than "moved": a selected file that is no
+  // longer on disk was refused with "the file is gone". Keeping that row means
+  // the page offers a file that does not exist until the next scan.
+  const keyed = [
+    { key: 'disk:c:\\temp\\a.tmp', path: 'C:\\Temp\\a.tmp' },
+    { key: 'disk:c:\\temp\\b.tmp', path: 'C:\\Temp\\b.tmp' },
+  ]
+  const byKey = dropRowsByKeys(keyed, ['disk:c:\\temp\\a.tmp'])
+  check('keys the host proved gone leave the list', byKey.length === 1 && byKey[0].key === 'disk:c:\\temp\\b.tmp', JSON.stringify(byKey))
+  check('no gone keys keeps every row', dropRowsByKeys(keyed, []).length === 2)
+  const goneState = {
+    disk: {
+      rows: [
+        { key: 'disk:c:\\temp\\a.tmp', reviewed: true },
+        { key: 'disk:c:\\temp\\b.tmp', reviewed: false },
+      ],
+      review: { reviewed: 1, total: 2 },
+    },
+  }
+  check('a vanished key is dropped from the state', forgetGoneRows(goneState, ['disk:c:\\temp\\a.tmp']) === true && goneState.disk.rows.length === 1, JSON.stringify(goneState.disk))
+  check('and the notes count follows the remaining rows', goneState.disk.review.reviewed === 0, JSON.stringify(goneState.disk.review))
+  check('a key that is not in the list changes nothing', forgetGoneRows(goneState, ['disk:c:\\temp\\zzz.tmp']) === false && goneState.disk.rows.length === 1)
+
   console.log('\ndisk OK')
 }

@@ -15,11 +15,23 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 let STALE = process.env.STALE || ''
 let START_STALE = process.env.START_STALE === '1'
 let REVIEW_STALE = process.env.REVIEW_STALE === '1'
+// A stopped review leaves notes on some files and nothing on the rest; the
+// page should offer to finish the rest instead of re-reading everything.
+let RESUME = process.env.RESUME === '1'
+// A folder tree that yields five unreadable spots: the page can name three and
+// must say how many it hid, not repeat the total.
+let WARNINGS = 0
+// A first visit: nothing has been scanned yet, so the page has to say so
+// instead of showing three empty sections.
+let FRESH = false
 // ?keepJob=1: the host still holds a finished pass, and the page must adopt it
 // on mount instead of showing an empty tab.
 let KEEP_JOB = process.env.KEEP_JOB === '1'
 let lostPolls = 0
 const LOST = process.env.LOST || ''
+// An empty page: no folders yet, nothing scanned. "用默认目录" has to work here.
+const EMPTY_ROOTS = process.env.DISK_EMPTY === '1'
+const DEFAULT_ROOTS = [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 'C:\\Users\\me\\Downloads' }]
 const root = path.resolve(here, '..')             // test/
 const repo = path.resolve(here, '..', '..')       // package root
 
@@ -116,7 +128,11 @@ function status() {
     sessions,
     sweep: finished ? SWEEP : [],
     optional: [],
-    rejected: finished ? [{ path: 'C:\\Users\\demo\\Desktop\\iccv\\weights\\model.pth', reason: '超过 50 MB，不在建议范围内' }] : [],
+    rejected: finished
+      ? (process.env.REJ === '1'
+        ? Array.from({ length: 60 }, (_, i) => ({ path: 'C:\\Users\\demo\\Desktop\\iccv\\weights\\w-' + i + '.pth', reason: '超过 50 MB，不在建议范围内' }))
+        : [{ path: 'C:\\Users\\demo\\Desktop\\iccv\\weights\\model.pth', reason: '超过 50 MB，不在建议范围内' }])
+      : [],
   }
 }
 
@@ -145,16 +161,38 @@ const DISK_ROWS = [
   { key: 'disk:c:\\users\\me\\downloads\\合同扫描件.pdf', path: 'C:\\Users\\me\\Downloads\\合同扫描件.pdf', size: 2097152, mtime: T(400), ageDays: 400, tier: 'danger', ruleTier: 'danger', note: '看起来是签过的合同，删了找不回来', reason: '', reviewed: true, dir: false, deletable: true },
 ]
 const DISK_TIERS = { safe: { count: 2, bytes: 73400320 + 512000 }, moderate: { count: 2, bytes: 214748364 + 5242880 }, danger: { count: 1, bytes: 2097152 } }
+// A real Temp folder holds hundreds of files. `DISK_CROWD=200` appends that
+// many safe rows so the layout can be checked the way a user meets it, not
+// with the seven-row demo above.
+const DISK_CROWD = Math.max(0, Number(process.env.DISK_CROWD) || 0)
+const CROWD_ROWS = Array.from({ length: DISK_CROWD }, (_, i) => ({
+  key: 'disk:c:\\\\users\\\\me\\\\appdata\\\\local\\\\temp\\\\crowd-' + i + '.tmp',
+  path: 'C:\\\\Users\\\\me\\\\AppData\\\\Local\\\\Temp\\\\crowd-' + i + '.tmp',
+  size: 4096 + i * 512, mtime: T(20), ageDays: 20, tier: 'safe', ruleTier: 'safe',
+  note: '', reason: '', reviewed: false, dir: false, deletable: true,
+}))
 let DISK_REVIEWING = process.env.DISK_REVIEWING === '1'
+// `DISK_MORE=1`: the first pass stops at the cap, and "look further" brings a
+// second page of files — the state a full Temp folder really produces.
+const MORE_ROWS = [
+  { key: 'disk:c:\\users\\me\\appdata\\local\\temp\\next-1.tmp', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\next-1.tmp', size: 9216, mtime: T(15), ageDays: 15, tier: 'safe', ruleTier: 'safe', note: '第二页里的临时文件', reason: '', reviewed: true, dir: false, deletable: true },
+  { key: 'disk:c:\\users\\me\\appdata\\local\\temp\\next-2.log', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\next-2.log', size: 64000, mtime: T(22), ageDays: 22, tier: 'moderate', ruleTier: 'moderate', note: '第二页里的旧日志', reason: '', reviewed: true, dir: false, deletable: true },
+]
 const diskView = () => ({
   token: 'disk-replay-token',
   scannedAt: Date.now() - 120000,
-  roots: [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 'C:\\Users\\me\\Downloads' }, { path: 'C:\\Users\\me\\Desktop\\old-project' }, { path: 'D:\\archive' }],
-  rows: DISK_ROWS,
-  warnings: [{ path: 'D:\\gone', reason: 'not found' }, { path: 'E:\\extra', reason: 'only the first four folders are scanned' }],
-  tiers: DISK_TIERS,
-  truncated: false,
-  review: { state: 'done', ms: 8200, total: 5, reviewed: 5, changed: 3, failed: 0, usage: { inputTokens: 2100, outputTokens: 480, totalTokens: 2580 } },
+  roots: EMPTY_ROOTS ? [] : [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 'C:\\Users\\me\\Downloads' }, { path: 'C:\\Users\\me\\Desktop\\old-project' }, { path: 'D:\\archive' }],
+  rows: DISK_ROWS.concat(CROWD_ROWS),
+  warnings: WARNINGS
+    ? Array.from({ length: WARNINGS }, (_, i) => ({ path: 'C:\\Users\\me\\skip' + (i + 1), reason: 'not found' }))
+    : [{ path: 'D:\\gone', reason: 'not found' }, { path: 'E:\\extra', reason: 'only the first four folders are scanned' }],
+  tiers: { safe: { count: 2 + CROWD_ROWS.length, bytes: 73400320 + 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
+  truncated: process.env.DISK_MORE === '1',
+  deeper: 2,
+  seen: process.env.DISK_MORE === '1' ? 4 : 0,
+  review: RESUME
+    ? { state: 'cancelled', ms: 6100, total: 6, reviewed: 5, changed: 3, failed: 0, usage: { inputTokens: 1800, outputTokens: 400, totalTokens: 2200 } }
+    : { state: 'done', ms: 8200, total: 5, reviewed: 5, changed: 3, failed: 0, usage: { inputTokens: 2100, outputTokens: 480, totalTokens: 2580 } },
   job: null,
 })
 
@@ -191,6 +229,9 @@ const server = http.createServer(async (req, res) => {
     // read from the document request that carries the test parameters.
     if (url.searchParams.get('startStale') === '1') START_STALE = true
     if (url.searchParams.get('reviewStale') === '1') REVIEW_STALE = true
+    if (url.searchParams.get('resume') === '1') RESUME = true
+    if (url.searchParams.get('warn') === '1') WARNINGS = 5
+    if (url.searchParams.get('fresh') === '1') FRESH = true
     if (url.searchParams.get('keepJob') === '1') KEEP_JOB = true
     if (url.searchParams.get('keepJob') === '0') KEEP_JOB = false
     try {
@@ -310,7 +351,11 @@ const server = http.createServer(async (req, res) => {
         .map(i => ({ key: i.key, path: i.path, tier: i.tier, size: i.size, question: 'harness: still needed?' })),
       kept: [], unknown: [], failed: [], moved: 0, movedBytes: 0,
       extra: {
-        sweep: [], rejected: [], hints: 80, moved: 0, movedBytes: 0,
+        sweep: [], hints: 80, moved: 0, movedBytes: 0,
+        rejected: process.env.EXTRA === '1' ? Array.from({ length: 12 }, (_, i) => ({
+          path: 'C:\\Users\\demo\\Desktop\\iccv\\weights\\model-' + i + '.pth',
+          reason: '超过 50 MB，不在建议范围内',
+        })) : [],
         optional: process.env.EXTRA === '1' ? [
           { key: 'hint:a', path: '/tmp/replay/.scratch/a.mjs', size: 1200, ageDays: 9, bucket: 'optional' },
           { key: 'hint:b', path: '/tmp/replay/.scratch/b.mjs', size: 900, ageDays: 11, bucket: 'optional' },
@@ -320,13 +365,33 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (p === '/plugins/dsh-sweeper/disk/roots') {
-    return json(res, 200, { roots: diskView().roots, limits: { maxEntries: 600, maxBatch: 30 }, scannedAt: diskView().scannedAt })
+    return json(res, 200, { roots: EMPTY_ROOTS ? DEFAULT_ROOTS : diskView().roots, limits: { maxEntries: 600, maxBatch: 30 }, scannedAt: diskView().scannedAt })
   }
   if (p === '/plugins/dsh-sweeper/disk/scan' && req.method === 'POST') {
     DISK_REVIEWING = false
-    return json(res, 200, { ...diskView(), ms: 900 })
+    if (process.env.DISK_MORE === '1') {
+      const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
+      if (body && body.more === true) {
+        return json(res, 200, {
+          ...diskView(), rows: MORE_ROWS,
+          // The host forgets the review summary when it rebuilds the list; the
+          // page must not let the token bill disappear with it.
+          review: null,
+          tiers: { safe: { count: 1, bytes: 9216 }, moderate: { count: 1, bytes: 64000 }, danger: { count: 0, bytes: 0 } },
+          truncated: false, seen: 6, ms: 420,
+        })
+      }
+      return json(res, 200, { ...diskView(), ms: 900 })
+    }
+    return json(res, 200, { ...diskView(), roots: EMPTY_ROOTS ? DEFAULT_ROOTS : diskView().roots, ms: 900 })
   }
   if (p === '/plugins/dsh-sweeper/disk/status') {
+    if (EMPTY_ROOTS) {
+      return json(res, 200, { ...diskView(), rows: [], scannedAt: null, deeper: 0, warnings: [], tiers: { safe: { count: 0, bytes: 0 }, moderate: { count: 0, bytes: 0 }, danger: { count: 0, bytes: 0 } } })
+    }
+    if (FRESH) {
+      return json(res, 200, { ...diskView(), rows: [], scannedAt: null, tiers: { safe: { count: 0, bytes: 0 }, moderate: { count: 0, bytes: 0 }, danger: { count: 0, bytes: 0 } }, warnings: [] })
+    }
     // A review that failed on the host is a user-facing state: the page has to
     // name the reason, the same way a failed scan does.
     if (process.env.DISK_STATE === 'reviewFailed') {
@@ -360,14 +425,58 @@ const server = http.createServer(async (req, res) => {
       // One file moved, one skipped because it changed after the scan: the
       // partial-failure path a user meets when Temp is being written to.
       return json(res, 200, {
-        moved: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\msi9f2.tmp', size: 73400320 }],
+        moved: ['disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp'],
         failed: [],
         refused: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\thumbcache_1234.db', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\thumbcache_1234.db', reason: 'the file changed after the scan' }],
         batch: { id: 'mreplay9-fffffff', count: 1, bytes: 73400320 },
         tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
       })
     }
-    return json(res, 200, { moved: [{ key: 'disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp', path: 'C:\\Users\\me\\AppData\\Local\\Temp\\msi9f2.tmp', size: 73400320 }], failed: [], refused: [], batch: { id: 'mreplay9-eeeeee', count: 1, bytes: 73400320 }, tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger } })
+    if (process.env.DISK_STATE === 'vanished') {
+      // Every selected file is already gone (another window, a Temp cleaner).
+      // The host refuses them, drops the rows and says which keys left.
+      const keys = Array.isArray(body.keys) ? body.keys : []
+      return json(res, 200, {
+        moved: [], gone: keys, failed: [],
+        refused: keys.map((key) => ({ key, reason: 'the file is gone' })),
+        batch: null,
+        tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
+      })
+    }
+    if (process.env.DISK_STATE === 'staleList') {
+      // A second window moved the same file first: the host has no row left,
+      // so it answers "not in the current disk list" instead of `gone`.
+      const keys = Array.isArray(body.keys) ? body.keys : []
+      return json(res, 200, {
+        moved: [], gone: [], failed: [],
+        refused: keys.map((key) => ({ key, reason: 'not in the current disk list' })),
+        batch: null,
+        tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
+      })
+    }
+    if (process.env.DISK_STATE === 'danger') {
+      // A dangerous row: the page must refuse to confirm until the box is
+      // ticked, then move it like any other file.
+      const keys = Array.isArray(body.keys) ? body.keys : []
+      return json(res, 200, {
+        moved: keys, failed: [], refused: [],
+        batch: { id: 'mreplay9-dddd01', count: keys.length, bytes: 2097152 },
+        tiers: { safe: { count: 2, bytes: 73400320 + 512000 }, moderate: DISK_TIERS.moderate, danger: { count: 0, bytes: 0 } },
+      })
+    }
+    if (process.env.DISK_STATE === 'partialMove') {
+      // The file passed every check and the move still failed (a lock, a
+      // permission): the count alone would read as "everything else moved".
+      return json(res, 200, {
+        moved: ['disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp'],
+        failed: [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp\\thumbcache_1234.db', reason: 'the file is still open by another program' }],
+        refused: [],
+        batch: { id: 'mreplay9-dddddd', count: 1, bytes: 73400320 },
+        review: { state: 'done', reviewed: 1, total: 2, failed: 0, usage: { totalTokens: 2100 } },
+        tiers: { safe: { count: 0, bytes: 0 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
+      })
+    }
+    return json(res, 200, { moved: ['disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp'], failed: [], refused: [], batch: { id: 'mreplay9-eeeeee', count: 1, bytes: 73400320 }, tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger } })
   }
 
   res.writeHead(404); res.end(JSON.stringify({ error: 'no route ' + p }))

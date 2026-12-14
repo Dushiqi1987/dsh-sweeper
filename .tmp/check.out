@@ -1,0 +1,102 @@
+PASS the verdict cards survive the refresh that follows a review
+PASS the asking card is still there after the refresh
+PASS a retried review admits the extra call
+PASS the review shows the tokens the host billed, summed over its retry
+PASS no blank, undefined or NaN cells
+PASS a truncated review says how many candidates were never sent
+PASS the review says how many outside files it did not send
+PASS the review admits the on-disk hint list was capped
+PASS a running pass is announced above the tabs
+PASS the banner counts the conversations it has walked
+PASS the banner never divides by a fixed two passes
+PASS a third pass is still readable
+PASS the banner says leaving the page is safe
+PASS the deep row admits the candidates it did not send
+PASS the deep plan says how many conversations it left out
+PASS a row admits the paths it was not allowed to look at
+PASS the page links to the issue tracker
+PASS the page asks for a star
+PASS a very long log says it was only read in part
+PASS a finished pass shows the tokens the host actually billed, not the estimate
+PASS a conversation cut off by the tool budget says so
+PASS a reopened page shows the pass the host still has
+PASS and the conversations it covered
+PASS the empty report says it is clean
+PASS no empty tier sections contradict the clean message
+PASS the second tier section is hidden too
+PASS a model-proposal batch is labelled in Chinese
+PASS no raw English note leaks into the bin
+PASS a damaged batch states a capped count as at least
+PASS the purge dialog warns that it cannot be undone
+PASS the purge dialog shows no raw markdown
+PASS the stale start is attempted exactly once
+PASS a stale start token triggers a rescan instead of a dead retry
+PASS the stale review is attempted exactly once
+PASS a stale review rescan the report instead of leaving a dead card
+PASS model proposals ask before moving files
+PASS the rejected list tells the user how many it is not showing
+PASS the validation fold says how many rows it hides
+PASS a vanished job is reported, not spun forever
+PASS the lost job is no longer shown as running
+PASS a failed scan is named as a failure, not as a pending one
+PASS the failure offers a retry
+PASS no stat keeps claiming it is still waiting
+PASS the disk tab shows all three priority levels
+PASS each file carries the model's own sentence
+PASS a file the model calls dangerous still says why
+PASS the dangerous section warns before anyone selects it
+PASS a file the model has not described falls back to Chinese, not English
+PASS a skipped folder says why, in Chinese
+PASS folders past the depth limit are counted, not dropped silently
+PASS a folder of unknown size is not shown as 0 B
+PASS the four-folder limit is stated, not silent
+PASS a fifth folder is reported as skipped, not dropped
+PASS the disk page offers to choose folders
+PASS with every folder removed the page says it has none
+PASS and nothing is listed yet
+PASS the defaults button is offered on a page with no folders
+PASS the defaults button does not ask for a folder it was offering
+PASS the defaults are filled in as folders after the click
+PASS and the scan really ran on them
+PASS a failed review explains itself in Chinese, not the host error string
+PASS batches without an answer also say why
+PASS the raw English error never reaches the page
+PASS a capped batch says how many files were already shown
+PASS and what the review cost is on screen before going further
+PASS and offers to look further instead of stopping
+PASS a row can be selected before looking further
+PASS a selection stops the switch before it can throw that selection away
+PASS and the look-further button steps aside while rows are selected
+PASS the look-further button is clickable
+PASS looking further lists files the first pass did not
+PASS the cap note goes away when the folder is exhausted
+PASS the token bill survives the second page instead of vanishing
+PASS the rescan button exists once a list is on screen
+PASS a rescan warns that it clears the list and the paid-for notes
+PASS the disk tab starts with two safe files in its own count
+PASS the row can be selected: ok
+PASS the selection bar offers to move the file: ok
+PASS the confirmation dialog can be accepted: ok
+PASS moving a file says so
+PASS the moved file leaves the list
+PASS the safe count follows the list: expected 1, got 1
+PASS the page says the space is not freed until the trash is emptied
+PASS and the hint links to the trash tab
+PASS a section header counts files, and names the folders it shows
+PASS a partial move still says what moved
+PASS a partial move says why the rest stayed: 已移到回收站：1 个文件，1 个没移动（扫描之后这个文件变了，为安全起见跳过它）
+PASS a vanished file is named as gone, not as refused
+PASS and its row leaves the list without a rescan
+PASS the safe count follows the host recount: expected 1, got 1
+PASS a move that failed after the checks is counted and explained: 已移到回收站：1 个文件，1 个没移动（还有程序在用这个文件，关掉它再试）
+PASS the dangerous section can be selected at once: ok
+PASS a dangerous move cannot be confirmed before the box is ticked: {"disabled":true,"hasBox":true}
+PASS ticking the box enables the confirm button
+PASS after acknowledging, the dangerous file moves: 已移到回收站：1 个文件
+PASS and leaves the list
+PASS a stopped review offers to finish the files without a note
+PASS and says how many already have one
+PASS skipped folders say how many were hidden, not the total
+PASS a disk page that has never scanned says so
+
+tab regression check OK

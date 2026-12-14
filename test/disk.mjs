@@ -6,7 +6,7 @@
  */
 
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 
 const {
@@ -16,6 +16,7 @@ const {
 } = await import('../lib/disk.js')
 const { MAX_BATCH: MAX_MOVE_BATCH } = await import('../lib/trash.js')
 
+const ROOT = sep === '\\' ? 'C:\\' : '/'
 const fails = []
 const check = (name, ok, detail) => {
   if (ok) console.log('  ✓ ' + name)
@@ -28,14 +29,14 @@ const check = (name, ok, detail) => {
   const now = Date.now()
   const old = now - 3 * day
   const temp = join(tmpdir(), 'sweeper-disk-fixture.tmp')
-  check('a .log file is safe', classify('C:\\x\\y\\app.log', { size: 9000, mtime: old }, now).tier === 'safe')
-  check('a .tmp file is safe', classify('C:\\x\\y\\a.tmp', { size: 9000, mtime: now }, now).tier === 'safe')
-  check('thumbnails are safe', classify('C:\\x\\Thumbs.db', { size: 9000, mtime: old }, now).tier === 'safe')
-  check('a zip is moderate', classify('C:\\x\\y\\backup.zip', { size: 9000, mtime: old }, now).tier === 'moderate')
-  check('a document is danger', classify('C:\\x\\y\\report.docx', { size: 9000, mtime: old }, now).tier === 'danger')
-  check('a photo is danger', classify('C:\\x\\y\\IMG_0001.jpg', { size: 9000, mtime: old }, now).tier === 'danger')
-  check('a cache folder is safe', classify('C:\\x\\__pycache__', { dir: true }, now).tier === 'safe')
-  check('node_modules is moderate', classify('C:\\x\\node_modules', { dir: true }, now).tier === 'moderate')
+  check('a .log file is safe', classify(join(ROOT, 'x', 'y', 'app.log'), { size: 9000, mtime: old }, now).tier === 'safe')
+  check('a .tmp file is safe', classify(join(ROOT, 'x', 'y', 'a.tmp'), { size: 9000, mtime: now }, now).tier === 'safe')
+  check('thumbnails are safe', classify(join(ROOT, 'x', 'Thumbs.db'), { size: 9000, mtime: old }, now).tier === 'safe')
+  check('a zip is moderate', classify(join(ROOT, 'x', 'y', 'backup.zip'), { size: 9000, mtime: old }, now).tier === 'moderate')
+  check('a document is danger', classify(join(ROOT, 'x', 'y', 'report.docx'), { size: 9000, mtime: old }, now).tier === 'danger')
+  check('a photo is danger', classify(join(ROOT, 'x', 'y', 'IMG_0001.jpg'), { size: 9000, mtime: old }, now).tier === 'danger')
+  check('a cache folder is safe', classify(join(ROOT, 'x', '__pycache__'), { dir: true }, now).tier === 'safe')
+  check('node_modules is moderate', classify(join(ROOT, 'x', 'node_modules'), { dir: true }, now).tier === 'moderate')
   check('a fresh temp file is not safe yet', classify(join(temp, 'new.bin'), { size: 9000, mtime: now }, now).tier === 'moderate')
   check('an empty root list has defaults', defaultRoots().length >= 1)
 }
@@ -158,12 +159,12 @@ const check = (name, ok, detail) => {
     && secondBatch.rows.every((r) => !seen.includes(r.path)))
   check('the next batch says it is complete when nothing is left', secondBatch.truncated === false)
 
-  const guarded = await scanRoots([join(root, 'nope'), 'C:\\Windows', join(process.env.USERPROFILE || tmpdir(), '.dsh')], {})
+  const guarded = await scanRoots([join(root, 'nope'), join(ROOT, 'Windows'), join(homedir(), '.dsh')], {})
   check('missing folders are reported, not fatal', guarded.warnings.some((w) => w.reason === 'not found'))
   check('windows folder is refused', guarded.warnings.some((w) => /system folder/.test(w.reason)))
   check('dsh folder is refused', guarded.warnings.some((w) => /belongs to DSH/.test(w.reason)))
   check('refused roots produce no rows', guarded.rows.length === 0)
-  const split = splitRoots(['C:/a', 'C:/b', 'C:/c', 'C:/d', 'C:/e'])
+  const split = splitRoots([join(ROOT, 'a'), join(ROOT, 'b'), join(ROOT, 'c'), join(ROOT, 'd'), join(ROOT, 'e')])
   check('a scan takes four folders and names the rest', split.take.length === 4 && split.extra.length === 1 && /e$/.test(split.extra[0]))
   await rm(root, { recursive: true, force: true })
 }

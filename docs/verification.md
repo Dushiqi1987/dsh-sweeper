@@ -996,3 +996,9 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 触发：扫描一个放着 `.venv/`（20 KB 以上文件）的目录；`.venv` 不展开（避免把整个工具链当垃圾），但「跳过的目录」一栏什么都没有，列表看起来是完整的。
 - 修法：`lib/disk.js` 统计被跳过的隐藏目录，扫完追加一条 `{ reason: 'skipped hidden folders', count: N }`；`lib/client.js` 允许无 `path` 的警告并映射成「跳过了隐藏目录（以「.」开头，没有展开）（N 个）」；`lib/disk-state.js` 持久化时保留这类无路径警告（之前按 `path` 过滤会整条丢掉）。
 - 验证：`test/disk.mjs` 新增「隐藏目录不展开」「并且页面被告知跳过了几个」两条，改前第二条红（`[[]]`），改后 `disk OK`；`test/disk-state.mjs` 新增无路径警告的存取往返（22 checks）；`test/messages.mjs` 92/92 映射；CDP 回放 `tab regression check OK`；`scripts/preflight.mjs` 通过。
+
+## 磁盘清理：两个窗口同时点「开始扫描」
+
+- 触发：大目录一次扫描要一两秒；两个设置页窗口（或旧标签页）各点一次，两次遍历并发跑，后结束的那次把前一次的列表、「已看过」集合和 token 一起覆盖。失败的一方页面上的 token 已过期，勾选删除只会得到「这份列表在别处刷新过了」。
+- 修法：`lib/disk.js` 新增 `beginScan(state)`/`endScan(state)`，扫描路由在 `scanDiskRoots` 前后加锁，第二次请求直接 409「a disk scan is already running」，页面映射成「正在扫描，等这一轮走完再试」。
+- 验证：`test/disk.mjs` 三条断言（能开始、第二次被拒、结束后能再开始）。反向验证：把 `if (d.scanning) return false` 改成恒假 → 第二条红（`✗ a second scan is refused while the first is running`），恢复后 `disk OK`；messages 93/93；CDP 回放、preflight、contract、route-fields 全绿。

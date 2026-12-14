@@ -12,7 +12,7 @@ import { join, sep } from 'node:path'
 const {
   classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots, splitRoots,
   askBatch, reviewRows, ageDays, reviewableRows, unreviewedRows, appendRows, mergeReviewed,
-  MAX_ENTRIES,
+  beginScan, endScan, MAX_ENTRIES,
 } = await import('../lib/disk.js')
 const { MAX_BATCH: MAX_MOVE_BATCH } = await import('../lib/trash.js')
 
@@ -434,5 +434,14 @@ if (fails.length) {
   console.error('\n' + fails.length + ' disk assertion(s) failed: ' + fails.join(', '))
   process.exitCode = 1
 } else {
+  // Two clicks on a slow scan (or a second window) must not start two walks:
+  // the slower one would overwrite the newer list together with its token.
+  const st = { disk: {} }
+  check('a scan starts when nothing else is scanning', beginScan(st) === true, JSON.stringify(st.disk))
+  check('a second scan is refused while the first is running', beginScan(st) === false, JSON.stringify(st.disk))
+  endScan(st)
+  check('the guard clears when the scan finishes', beginScan(st) === true, JSON.stringify(st.disk))
+  endScan(st)
+
   console.log('\ndisk OK')
 }

@@ -12,7 +12,7 @@ import { join, sep } from 'node:path'
 const {
   classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots, splitRoots,
   askBatch, reviewRows, ageDays, reviewableRows, unreviewedRows, appendRows, mergeReviewed,
-  beginScan, endScan, MAX_ENTRIES,
+  beginScan, endScan, dropRowsByPath, MAX_ENTRIES,
 } = await import('../lib/disk.js')
 const { MAX_BATCH: MAX_MOVE_BATCH } = await import('../lib/trash.js')
 
@@ -442,6 +442,18 @@ if (fails.length) {
   endScan(st)
   check('the guard clears when the scan finishes', beginScan(st) === true, JSON.stringify(st.disk))
   endScan(st)
+
+  // Deleting the same file from the report or the deep tab leaves the disk
+  // tab holding a row for a file that is already in the trash: it can only be
+  // refused on the next click. Every delete path goes through forgetPaths, so
+  // the drop lives next to the other list helpers and is tested here.
+  const rowsNow = [
+    { key: 'c:\\temp\\a.tmp', path: 'C:\\Temp\\a.tmp' },
+    { key: 'c:\\temp\\b.tmp', path: 'C:\\Temp\\b.tmp' },
+  ]
+  const dropped = dropRowsByPath(rowsNow, ['C:\\Temp\\a.tmp', 'C:\\Nope\\c.tmp'])
+  check('a moved file leaves the disk list', dropped.length === 1 && dropped[0].key === 'c:\\temp\\b.tmp', JSON.stringify(dropped))
+  check('an unrelated path does not empty the list', dropRowsByPath(rowsNow, []).length === 2)
 
   console.log('\ndisk OK')
 }

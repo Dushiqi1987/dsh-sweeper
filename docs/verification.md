@@ -1002,3 +1002,11 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 触发：大目录一次扫描要一两秒；两个设置页窗口（或旧标签页）各点一次，两次遍历并发跑，后结束的那次把前一次的列表、「已看过」集合和 token 一起覆盖。失败的一方页面上的 token 已过期，勾选删除只会得到「这份列表在别处刷新过了」。
 - 修法：`lib/disk.js` 新增 `beginScan(state)`/`endScan(state)`，扫描路由在 `scanDiskRoots` 前后加锁，第二次请求直接 409「a disk scan is already running」，页面映射成「正在扫描，等这一轮走完再试」。
 - 验证：`test/disk.mjs` 三条断言（能开始、第二次被拒、结束后能再开始）。反向验证：把 `if (d.scanning) return false` 改成恒假 → 第二条红（`✗ a second scan is refused while the first is running`），恢复后 `disk OK`；messages 93/93；CDP 回放、preflight、contract、route-fields 全绿。
+
+### 磁盘：从报告页删掉的文件不再留在磁盘列表里
+
+报告页和深度页删除走的是同一个回收站，但只清了报告/建议列表。磁盘页因此还列着已经在回收站里的文件，点删除才会被拒绝（“the file is gone”），在用户看来就是“清不掉”。
+
+- 单元测试：`test/disk.mjs` 两条——`dropRowsByPath` 只丢掉被删的两条中的一条，空路径列表不改变列表。实现前导入不存在，测试直接红。
+- `forgetPaths` 在清完报告和深度列表后清 `state.disk.rows`（按 `normKey` 比对），同时把 `review.reviewed` 重算为剩余行里已说明的数量，变化时落盘。
+- 回放：原有 79 条断言全过；`node test/messages.mjs`、`node scripts/preflight.mjs` 通过。

@@ -9,3 +9,6 @@ Thumbs.db
 test/browser/.chrome-*/
 .chrome-*/
 test/browser/.chrome-*/
+
+# scratch scripts and logs used while working on this repo
+.tmp/

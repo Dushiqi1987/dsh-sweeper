@@ -1010,3 +1010,11 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 单元测试：`test/disk.mjs` 两条——`dropRowsByPath` 只丢掉被删的两条中的一条，空路径列表不改变列表。实现前导入不存在，测试直接红。
 - `forgetPaths` 在清完报告和深度列表后清 `state.disk.rows`（按 `normKey` 比对），同时把 `review.reviewed` 重算为剩余行里已说明的数量，变化时落盘。
 - 回放：原有 79 条断言全过；`node test/messages.mjs`、`node scripts/preflight.mjs` 通过。
+
+### 磁盘：小文件不再无声无息地消失
+
+小于 4 KB 的文件不单独列出（清理它们没有意义，一次删除成千上万个反而危险），但之前连数量都不说：一个塞满碎文件的临时目录扫完之后看起来“没有可清理的东西”。
+
+- 单元测试：`test/disk.mjs` 同一目录放一个 1 字节文件和一个 5 KB 文件，断言列表只有大文件、并且警告里有 `skipped small files: 1`。实现前是 `✗ ... [[]]`。
+- 页面把这条原因译成“跳过了小于 4 KB 的小文件（太碎，没有逐个列出）”，和其它计数型警告一起显示。
+- 回放、契约、route-fields、preflight 全绿。

@@ -121,6 +121,7 @@ const check = (name, ok, detail) => {
   const names = out.rows.map((r) => r.path.replace(/\\/g, '/'))
   check('finds the big temp file', names.some((n) => n.endsWith('/big.log')))
   check('skips files under the minimum size', !names.some((n) => n.endsWith('/tiny.txt')))
+  check('says how many small files it skipped', (out.warnings.find((w) => /skipped small files/.test(w.reason)) || {}).count === 1, JSON.stringify(out.warnings))
   check('records the photo as danger', out.rows.find((r) => r.path.endsWith('photo.jpg'))?.tier === 'danger')
   check('does not follow the symlink', !names.some((n) => n.endsWith('/link.jpg')))
   check('stops before depth 5', !names.some((n) => n.endsWith('/buried.log')))

@@ -443,6 +443,17 @@ const server = http.createServer(async (req, res) => {
         tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
       })
     }
+    if (process.env.DISK_STATE === 'staleList') {
+      // A second window moved the same file first: the host has no row left,
+      // so it answers "not in the current disk list" instead of `gone`.
+      const keys = Array.isArray(body.keys) ? body.keys : []
+      return json(res, 200, {
+        moved: [], gone: [], failed: [],
+        refused: keys.map((key) => ({ key, reason: 'not in the current disk list' })),
+        batch: null,
+        tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
+      })
+    }
     if (process.env.DISK_STATE === 'danger') {
       // A dangerous row: the page must refuse to confirm until the box is
       // ticked, then move it like any other file.

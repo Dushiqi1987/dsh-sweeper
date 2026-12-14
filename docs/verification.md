@@ -1040,3 +1040,19 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 页面把 `gone` 并进要移除的集合，并把提示从「N 个没移动」改成「N 个文件已经不在磁盘上了，已从列表里移除」——安全拒绝和文件本来就不在了，是两件事。
 - 回放：`DISK_STATE=vanished` 新 fixture（`refused` + `gone` 同 key），三条断言（文案点名“已经不在了”、行不必重扫就消失、档位计数跟随宿主重算）；全量回放通过（含新增 3 条）。
 - 反向验证（宿主）：把 `forgetGoneRows` 里的 `dropRowsByKeys` 去掉，三条单测立刻红（行还在、计数没重算、未知 key 也变成“改动过”）；恢复后 `disk OK`。页面侧由回放三条断言正向覆盖。
+
+### 磁盘：另一个窗口先删时，这一页也不会再列出那个文件
+
+上一节修的是宿主能证明“文件不在了”（`res.gone`）。还有一条路：两个窗口都开着磁盘页，A 先删，B 再点同一个文件——宿主此时已经没有这一行，于是拒绝成「not in the current disk list」。B 的页面把这条按“安全拒绝”显示，行也留着，直到重扫。
+
+- 页面把 `refused` 里原因为 `not in the current disk list` 的 key 归入“已经不在了”，与 `res.gone` 合并计数；提示沿用「N 个文件已经不在磁盘上了，已从列表里移除」，行随之消失。
+- 回放：`DISK_STATE=staleList` 新 fixture（只回 `refused`、`gone` 为空），两条断言（点名“已经不在了”、行消失）。
+- 反向验证：去掉客户端对 `staleKeys` 的合并 → 两条断言红（提示退化成「1 个没移动」、行还在）。
+
+### 回放测试不再把 Chrome 配置目录留在仓库里
+
+`test/browser/check.mjs` 每开一个无头页面就建一个 `.chrome-*` 配置目录，之前从不删除。被中断的运行（超时、Ctrl+C、磁盘写满）会把目录留下，一次约 11 MB；这个仓库的 `test/browser` 因此累积到 **40 GB**，并直接触发过一次 `ENOSPC`（2026-12-14 17:34 的回放失败：`chrome\browser\process_singleton_win.cc:286] Lock file can not be created: 磁盘空间不足`）。
+
+- 每个配置目录登记进 `profiles`，`openPage().close()` 现在**等 Chrome 退出后**再删（Windows 上进程没退时目录仍被锁）；`dumpDom` 在 `close` 事件里删。
+- 进程退出时统一 `SIGKILL` 子进程并删目录；启动时回收 2 小时前遗留的 `.chrome-*`（只认这一前缀，不碰别的文件）。
+- 验证：跑完整回放后 `ls -d test/browser/.chrome-*` 为 0；改动前同样一次运行会留下几十上百个目录。清理前 `df` 显示 D: 剩 192 KB，清理后 41 GB。

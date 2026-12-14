@@ -8,11 +8,52 @@
 
 import { spawn } from 'node:child_process'
 import * as http from 'node:http'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+
+// Every headless run gets its own Chrome profile. Chrome never deletes them,
+// and a run that is interrupted (Ctrl+C, a killed job, a full disk) leaves the
+// profile behind — thousands of 11 MB directories, which is how this checkout
+// once reached 40 GB. The set below is removed on close and on exit; the reaper
+// covers the runs that never got to either.
+const profiles = new Set()
+const children = new Set()
+const profilePath = (tag) => {
+  const dir = path.join(here, '.chrome-' + tag + '-' + process.pid + '-' + Math.random().toString(36).slice(2, 7))
+  profiles.add(dir)
+  return dir
+}
+const dropProfile = (dir) => {
+  profiles.delete(dir)
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 2 }) } catch { /* chrome may still hold it */ }
+}
+const reapOldProfiles = () => {
+  let names = []
+  try { names = readdirSync(here) } catch { return 0 }
+  const cutoff = Date.now() - 2 * 60 * 60 * 1000
+  let removed = 0
+  for (const name of names) {
+    if (!name.startsWith('.chrome-')) continue
+    const dir = path.join(here, name)
+    try {
+      if (statSync(dir).mtimeMs < cutoff) { rmSync(dir, { recursive: true, force: true, maxRetries: 1 }); removed++ }
+    } catch { /* in use or already gone */ }
+  }
+  return removed
+}
+const reaped = reapOldProfiles()
+if (reaped) console.log('reaped ' + reaped + ' leftover Chrome profile(s)')
+process.on('exit', () => {
+  // Chrome releases a profile's files only after it exits; kill first so the
+  // removal below is not fighting open handles.
+  for (const child of children) { try { child.kill('SIGKILL') } catch { /* already gone */ } }
+  for (const dir of profiles) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ } }
+})
+
+
 const PORT = Number(process.env.PORT || 8799)
 const URL = `http://127.0.0.1:${PORT}/?mode=review&stop=2500`
 const BUDGET = 20000
@@ -52,16 +93,18 @@ const ok = (cond, msg) => (cond ? console.log('PASS ' + msg) : (fails.push(msg),
 
 function dumpDom(url) {
   return new Promise((resolve, reject) => {
+    const profile = profilePath('dump')
     const p = spawn(chrome, [
       '--headless=new',
       '--disable-gpu',
       '--no-first-run',
       '--no-sandbox',
-      `--user-data-dir=${path.join(here, '.chrome-' + process.pid + '-' + Math.random().toString(36).slice(2, 7))}`,
+      `--user-data-dir=${profile}`,
       `--virtual-time-budget=${BUDGET}`,
       '--dump-dom',
       url,
     ], { stdio: ['ignore', 'pipe', 'pipe'] })
+    children.add(p)
     // Collect raw chunks and decode once: joining strings chunk by chunk cuts
     // a multi-byte Chinese character in half whenever the pipe splits it, and
     // the dump then ends in "\uFFFD" for a page that is perfectly fine.
@@ -69,8 +112,10 @@ function dumpDom(url) {
     const errChunks = []
     p.stdout.on('data', (b) => chunks.push(b))
     p.stderr.on('data', (b) => errChunks.push(b))
-    p.on('error', reject)
+    p.on('error', (err) => { dropProfile(profile); reject(err) })
     p.on('close', () => {
+      children.delete(p)
+      dropProfile(profile)
       const out = Buffer.concat(chunks).toString('utf8')
       const err = Buffer.concat(errChunks).toString('utf8')
       return out ? resolve(out) : reject(new Error('chrome gave no DOM: ' + err.slice(0, 300)))
@@ -600,6 +645,55 @@ try {
           if (goneServer) goneServer.kill()
         }
 
+        // The same file can also be moved by a second window: the host has no
+        // row left and refuses with "not in the current disk list". The page
+        // must drop it as gone too, not present it as a safety refusal.
+        let staleServer = null
+        let stalePage = null
+        try {
+          staleServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+            env: { ...process.env, PORT: String(PORT + 12), DISK_STATE: 'staleList' },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+          let staleReady = false
+          staleServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) staleReady = true })
+          for (let i = 0; i < 50 && !staleReady; i++) await wait(100)
+          if (!staleReady) throw new Error('stale-list replay server did not start')
+          stalePage = await openPage(`http://127.0.0.1:${PORT + 12}/?mode=disk&stop=6000`)
+          const staleText = async () => String(await stalePage.evaluate('document.body ? document.body.innerText : ""'))
+          for (let i = 0; i < 100; i++) {
+            if ((await staleText()).includes('msi9f2')) break
+            await wait(100)
+          }
+          await stalePage.evaluate(`(() => {
+            const row = [...document.querySelectorAll('input[type=checkbox]')].find((b) => !b.getAttribute('aria-label'))
+            if (row) row.click()
+            return 'ok'
+          })()`)
+          await stalePage.evaluate(`(() => {
+            const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          await stalePage.evaluate(`(() => {
+            const d = document.querySelector('[role=dialog]')
+            const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          let staleAfter = ''
+          for (let i = 0; i < 60; i++) {
+            staleAfter = await staleText()
+            if (/已经不在磁盘上/.test(staleAfter)) break
+            await wait(100)
+          }
+          ok(/1 个文件已经不在磁盘上了/.test(staleAfter), 'a file another window moved first is also named as gone: ' + staleAfter.slice(0, 120))
+          ok(!staleAfter.includes('msi9f2'), 'and its stale row leaves this page too')
+        } finally {
+          if (stalePage) await stalePage.close()
+          if (staleServer) staleServer.kill()
+        }
+
         // A move can fail after every check passed (a locked file). The toast
         // must count it and name it, otherwise "1 moved" reads as "all moved".
         lockServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
@@ -754,9 +848,11 @@ try {
 // A live page, so a check can click and then read the state that follows. The
 // DOM dumps below are frozen at load; this is the only way to see an update.
 async function openPage(url) {
-  const profile = path.join(here, '.chrome-cdp-' + process.pid + '-' + Math.random().toString(36).slice(2, 7))
+  const profile = profilePath('cdp')
   const p = spawn(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-sandbox',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  children.add(p)
+  p.on('close', () => children.delete(p))
   let wsUrl = ''
   p.stderr.on('data', (b) => {
     const m = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+)/.exec(String(b))
@@ -796,9 +892,18 @@ async function openPage(url) {
   }
   return {
     evaluate,
+    // Waits for Chrome to exit before deleting the profile: on Windows the
+    // directory stays locked until the process is really gone, so removing it
+    // right after kill() leaves another 11 MB behind on every run.
     close() {
       try { ws.close() } catch { /* already closed */ }
-      try { p.kill() } catch { /* already gone */ }
+      return new Promise((resolve) => {
+        const done = () => { dropProfile(profile); resolve() }
+        if (p.exitCode !== null) return done()
+        p.once('close', done)
+        try { p.kill() } catch { done() }
+        setTimeout(done, 3000).unref()
+      })
     },
   }
 }

@@ -12,7 +12,7 @@ import { join, sep } from 'node:path'
 const {
   classify, clampTier, parseDiskReply, applyNotes, buildPrompt, scanRoots, tierCounts, defaultRoots, splitRoots,
   askBatch, reviewRows, ageDays, reviewableRows, unreviewedRows, appendRows, mergeReviewed,
-  beginScan, endScan, dropRowsByPath, MAX_ENTRIES,
+  beginScan, endScan, dropRowsByPath, dropRowsByKeys, forgetGoneRows, MAX_ENTRIES,
 } = await import('../lib/disk.js')
 const { MAX_BATCH: MAX_MOVE_BATCH } = await import('../lib/trash.js')
 
@@ -455,6 +455,29 @@ if (fails.length) {
   const dropped = dropRowsByPath(rowsNow, ['C:\\Temp\\a.tmp', 'C:\\Nope\\c.tmp'])
   check('a moved file leaves the disk list', dropped.length === 1 && dropped[0].key === 'c:\\temp\\b.tmp', JSON.stringify(dropped))
   check('an unrelated path does not empty the list', dropRowsByPath(rowsNow, []).length === 2)
+
+  // The host learns one more thing than "moved": a selected file that is no
+  // longer on disk was refused with "the file is gone". Keeping that row means
+  // the page offers a file that does not exist until the next scan.
+  const keyed = [
+    { key: 'disk:c:\\temp\\a.tmp', path: 'C:\\Temp\\a.tmp' },
+    { key: 'disk:c:\\temp\\b.tmp', path: 'C:\\Temp\\b.tmp' },
+  ]
+  const byKey = dropRowsByKeys(keyed, ['disk:c:\\temp\\a.tmp'])
+  check('keys the host proved gone leave the list', byKey.length === 1 && byKey[0].key === 'disk:c:\\temp\\b.tmp', JSON.stringify(byKey))
+  check('no gone keys keeps every row', dropRowsByKeys(keyed, []).length === 2)
+  const goneState = {
+    disk: {
+      rows: [
+        { key: 'disk:c:\\temp\\a.tmp', reviewed: true },
+        { key: 'disk:c:\\temp\\b.tmp', reviewed: false },
+      ],
+      review: { reviewed: 1, total: 2 },
+    },
+  }
+  check('a vanished key is dropped from the state', forgetGoneRows(goneState, ['disk:c:\\temp\\a.tmp']) === true && goneState.disk.rows.length === 1, JSON.stringify(goneState.disk))
+  check('and the notes count follows the remaining rows', goneState.disk.review.reviewed === 0, JSON.stringify(goneState.disk.review))
+  check('a key that is not in the list changes nothing', forgetGoneRows(goneState, ['disk:c:\\temp\\zzz.tmp']) === false && goneState.disk.rows.length === 1)
 
   console.log('\ndisk OK')
 }

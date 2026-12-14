@@ -551,6 +551,55 @@ try {
         const skippedLine = (partialText.match(/[^\n]*没移动[^\n]*/) || [''])[0]
         ok(/1 个没移动（扫描之后这个文件变了/.test(skippedLine), 'a partial move says why the rest stayed: ' + skippedLine)
 
+        // A selected file that is already gone must not sit in the list: the page
+        // says it was removed, and the row goes away without a rescan.
+        let goneServer = null
+        let gonePage = null
+        try {
+          goneServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+            env: { ...process.env, PORT: String(PORT + 11), DISK_STATE: 'vanished' },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+          let goneReady = false
+          goneServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) goneReady = true })
+          for (let i = 0; i < 50 && !goneReady; i++) await wait(100)
+          if (!goneReady) throw new Error('vanished replay server did not start')
+          gonePage = await openPage(`http://127.0.0.1:${PORT + 11}/?mode=disk&stop=6000`)
+          const goneText = async () => String(await gonePage.evaluate('document.body ? document.body.innerText : ""'))
+          for (let i = 0; i < 100; i++) {
+            if ((await goneText()).includes('msi9f2')) break
+            await wait(100)
+          }
+          await gonePage.evaluate(`(() => {
+            const row = [...document.querySelectorAll('input[type=checkbox]')].find((b) => !b.getAttribute('aria-label'))
+            if (row) row.click()
+            return 'ok'
+          })()`)
+          await gonePage.evaluate(`(() => {
+            const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          await gonePage.evaluate(`(() => {
+            const d = document.querySelector('[role=dialog]')
+            const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          let goneAfter = ''
+          for (let i = 0; i < 60; i++) {
+            goneAfter = await goneText()
+            if (/已经不在磁盘上/.test(goneAfter)) break
+            await wait(100)
+          }
+          ok(/1 个文件已经不在磁盘上了，已从列表里移除/.test(goneAfter), 'a vanished file is named as gone, not as refused')
+          ok(!goneAfter.includes('msi9f2'), 'and its row leaves the list without a rescan')
+          ok(safeCount(goneAfter) === 1, 'the safe count follows the host recount: expected 1, got ' + safeCount(goneAfter))
+        } finally {
+          if (gonePage) await gonePage.close()
+          if (goneServer) goneServer.kill()
+        }
+
         // A move can fail after every check passed (a locked file). The toast
         // must count it and name it, otherwise "1 moved" reads as "all moved".
         lockServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {

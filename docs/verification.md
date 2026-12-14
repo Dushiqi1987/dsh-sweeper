@@ -1030,3 +1030,13 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 全量本地验证：`node test/inject.mjs`、`scripts/preflight.mjs`（10 test + 11 lib）、`test/messages.mjs` 94/94、`test/route-fields.mjs`、`test/disk-state.mjs`（22）、`test/disk.mjs` 全绿。
 - 反向验证：把 `safeEffect` 的 `fiber.uid === null` 判断删掉，第二条立刻红（`✗ disposed fiber creates nothing`）；把 catch 里的判断改成恒假，第三、四条红。
 - 未解决：宿主那处 `installOperationDiagnostics` 在当前安装（`@deepseek-ai/dsh-desktop 0.2.2-rc.5`，app.asar 2026-11-18）里仍是裸 `ctx.on`，需要官方新版才能真修；插件侧只能保证自己不再添一把火。
+
+### 磁盘：已经不存在的文件点删除后不再留在列表里
+
+两个窗口同时开着磁盘页时，A 把文件移进回收站，B 的那一行还在：点删除，宿主拒绝得没错（“the file is gone”），但行留在原地，点几次都一样；系统临时清理器移走文件也一样。之前的「报告页删除同步」只覆盖本进程内的删除，覆盖不到这两种情况。
+
+- 新增 `dropRowsByKeys(rows, keys)`（`lib/disk.js`），按 key 丢掉已经被证明不存在的行；`test/disk.mjs` 两条（只丢命中项、空列表不动），实现前导入即红。
+- `/disk/delete` 收集 `vanished`（lstat 失败的那些），把行丢掉、重算 `review.reviewed`、落盘；响应新增 `gone: [...]`，提前返回（全被拒）和正常返回都带。
+- 页面把 `gone` 并进要移除的集合，并把提示从「N 个没移动」改成「N 个文件已经不在磁盘上了，已从列表里移除」——安全拒绝和文件本来就不在了，是两件事。
+- 回放：`DISK_STATE=vanished` 新 fixture（`refused` + `gone` 同 key），三条断言（文案点名“已经不在了”、行不必重扫就消失、档位计数跟随宿主重算）；全量回放通过（含新增 3 条）。
+- 反向验证（宿主）：把 `forgetGoneRows` 里的 `dropRowsByKeys` 去掉，三条单测立刻红（行还在、计数没重算、未知 key 也变成“改动过”）；恢复后 `disk OK`。页面侧由回放三条断言正向覆盖。

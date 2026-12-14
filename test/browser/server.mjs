@@ -432,6 +432,17 @@ const server = http.createServer(async (req, res) => {
         tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
       })
     }
+    if (process.env.DISK_STATE === 'vanished') {
+      // Every selected file is already gone (another window, a Temp cleaner).
+      // The host refuses them, drops the rows and says which keys left.
+      const keys = Array.isArray(body.keys) ? body.keys : []
+      return json(res, 200, {
+        moved: [], gone: keys, failed: [],
+        refused: keys.map((key) => ({ key, reason: 'the file is gone' })),
+        batch: null,
+        tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
+      })
+    }
     if (process.env.DISK_STATE === 'danger') {
       // A dangerous row: the page must refuse to confirm until the box is
       // ticked, then move it like any other file.

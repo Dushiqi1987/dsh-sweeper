@@ -5,7 +5,7 @@
  *   node test/trash.mjs
  */
 
-import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyOf } from './helpers.mjs'
@@ -227,6 +227,37 @@ check('a plain error keeps its message', moveReason(new Error('boom')) === 'Erro
   check('a copy move keeps the modification time', Math.abs(st.mtimeMs - old.getTime()) < 1000, String(st.mtimeMs))
   check('a copy move keeps the bytes', (await readFile(dest, 'utf8')) === payload)
   check('a copy move removes the source', await stat(src).then(() => false).catch(() => true))
+}
+
+// Issue #111: a candidate under %TEMP% written with an 8.3 short name was
+// refused as "crosses a link" on Windows/Node 24 (realpath expanded the short
+// name while the raw value kept it), so the whole scan result was
+// undeletable. A short name is a name, not a link.
+{
+  const box = join(root, 'linktest')
+  const real = join(box, 'real')
+  await mkdir(real, { recursive: true })
+  const target = join(real, 'note.txt')
+  await writeFile(target, 'note')
+  check('a plain file passes the safety check', (await rejectionReason(target)) === null)
+  const link = join(box, 'alias')
+  let linked = false
+  try { await symlink(real, link, process.platform === 'win32' ? 'junction' : 'dir'); linked = true } catch {}
+  check('a file through a link is still refused',
+    linked ? (await rejectionReason(join(link, 'note.txt'))) === 'path crosses a link or junction' : true, 'linked=' + linked)
+  if (process.platform === 'win32') {
+    const { spawnSync } = await import('node:child_process')
+    let short = ''
+    try {
+      const ps = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      const r = spawnSync(ps, ['-NoProfile', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).GetFile('${target}').ShortPath`], { encoding: 'utf8' })
+      short = (r.stdout || '').trim()
+    } catch {}
+    if (short && normKey(short) !== normKey(target)) {
+      const r = await rejectionReason(short)
+      check('an 8.3 short path is not mistaken for a link', r === null, 'reason=' + r + ' short=' + short)
+    } else console.log('  - 8.3 short names are off on this volume, skipped')
+  }
 }
 
 await rm(root, { recursive: true, force: true })

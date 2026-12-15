@@ -1073,3 +1073,13 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - `test/pick.mjs`（新增，20 条）：base64 中文路径解码、CANCELED、三种平台的命令形态、回环/局域网判定、成功/取消/超时/找不到程序/zenity 退 kdialog/不支持的系统/禁用开关。全部用假的 `exec`，不会在开发机上真的弹框。
 - 浏览器回放（`test/browser/check.mjs`，Node 24）：空目录页点「选择文件夹…」，mock 的 `/disk/pick` 返回 `C:\Users\me\Desktop\picked-folder`，断言该路径随后出现在目录列表里。`test/messages.mjs` 101/101 映射（新增 method not allowed、远端页面等 7 条）。
 - 路由字段、契约、注入、磁盘、回收站、preflight 全绿。
+
+## 回收站一键全删与移动进度（2026-12-15）
+
+- 需求（m17628）：「回收站加一个一键全部彻底删除」+「删除时可以加个进度条或者优化删除速度」。
+- `lib/trash.js`：`MOVE_GROUP = 8`；`quarantine` 改为每组 8 个并发校验+搬移，并在每组后按原序写清单与 journal，新增 `meta.onProgress({done,total,failed})`；`purge` 返回 `bytes`；新增 `purgeAll()` 逐批 `purge`、汇总 `{batches,count,bytes,paths,failed,missing}`，单批失败不中断。
+- `lib/index.js`：`/delete` 与 `/disk/delete` 包进度回调，`/purge` 支持 `{all:true}`（清空路径相关的 forgetRestored/dropKeys），新增 `GET /progress`。
+- `lib/client.js`：`watchProgress()` 300ms 轮询 `/progress`、完成即清；页头下方进度条写「正在移到回收站… / 正在彻底删除… done / total（跳过 N 个）」；回收站标题栏「全部彻底删除」按钮 + 确认框。
+- 测试：`test/trash.mjs` 新增 8 条（分组移动、最后一条进度到达总数、消失文件报错且不阻塞同组、purgeAll 清空/路径/字节/空回收站幂等）；`test/browser/check.mjs` 新增 7 条（按钮、确认框文案、运行中进度与跳过计数），新增 `mode=purgeAll`/`mode=progress` 与 mock `/purge`、`/progress`。
+- 反向验证：删掉 `reportProgress()` 调用 → trash 测试 2 条红；删掉回收站标题栏按钮 → 浏览器回放 3 条红；恢复后全绿。
+- 全量：trash/disk/deep/disk-state/messages/contract/route-fields/preflight 与浏览器回放全部通过。

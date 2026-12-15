@@ -13,7 +13,7 @@ import { keyOf } from './helpers.mjs'
 const root = await mkdtemp(join(tmpdir(), 'dsh-sweeper-trash-'))
 process.env.DSH_HOME = join(root, 'home')
 
-const { quarantine, restore, purge, listBatches, trashRoot, rejectionReason, moveReason, countFiles, moveFile } = await import('../lib/trash.js')
+const { quarantine, restore, purge, purgeAll, listBatches, trashRoot, rejectionReason, moveReason, countFiles, moveFile, MOVE_GROUP } = await import('../lib/trash.js')
 const { normKey } = await import('../lib/paths.js')
 
 const fails = []
@@ -258,6 +258,47 @@ check('a plain error keeps its message', moveReason(new Error('boom')) === 'Erro
       check('an 8.3 short path is not mistaken for a link', r === null, 'reason=' + r + ' short=' + short)
     } else console.log('  - 8.3 short names are off on this volume, skipped')
   }
+}
+
+
+// ── moving in groups reports progress, and emptying the trash is one call ────
+{
+  await purgeAll() // earlier cases leave their own batches behind
+  const box = join(work, 'progress')
+  await mkdir(box, { recursive: true })
+  const files = []
+  for (let i = 0; i < 10; i++) {
+    const f = join(box, 'p' + i + '.log')
+    await writeFile(f, 'x'.repeat(32))
+    files.push(item(f, 32))
+  }
+  const seen = []
+  const res = await quarantine(files, { note: 'progress', onProgress: (p) => seen.push(p) })
+  check('ten files are moved in groups', (MOVE_GROUP >= 2 ? seen.length >= 2 : seen.length === 1), 'groups=' + seen.length)
+  const last = seen[seen.length - 1] || {}
+  check('the last progress report reaches the total', last.done === 10 && last.total === 10 && last.failed === 0, JSON.stringify(last))
+  check('and the batch really holds ten files', !!res.batch && res.batch.count === 10, JSON.stringify(res.batch))
+
+  const extra = join(box, 'gone.log')
+  await writeFile(extra, 'x')
+  const gone = item(extra, 1)
+  await rm(extra)
+  const more = []
+  for (let i = 10; i < 14; i++) {
+    const f = join(box, 'q' + i + '.log')
+    await writeFile(f, 'x'.repeat(32))
+    more.push(item(f, 32))
+  }
+  more.push(gone)
+  const partial = await quarantine(more, { note: 'partial', onProgress: (p) => seen.push(p) })
+  check('a vanished file is reported and does not block its group', (partial.failed || []).some((f) => f.path === extra) && partial.batch && partial.batch.count === 4, JSON.stringify(partial.failed))
+
+  const all = await purgeAll()
+  check('purgeAll empties every batch', all.batches === 2 && all.count === 14 && (await listBatches()).length === 0, JSON.stringify(all))
+  check('purgeAll reports the files it made unrecoverable', all.paths.length === 14, String(all.paths.length))
+  check('purgeAll sums the bytes', all.bytes === 14 * 32, String(all.bytes))
+  const again = await purgeAll()
+  check('purging an empty trash answers cleanly', again.batches === 0 && again.count === 0 && again.failed.length === 0, JSON.stringify(again))
 }
 
 await rm(root, { recursive: true, force: true })

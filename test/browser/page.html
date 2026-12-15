@@ -84,7 +84,7 @@
   // ── drive the page the way a user would ──────────────────────────────────
   const tick = (ms) => new Promise(r => setTimeout(r, ms))
   const buttons = () => Array.from(document.querySelectorAll('button'))
-  const byText = (t) => buttons().find(b => (b.textContent || '').includes(t))
+  const byText = (t) => buttons().find(b => (b.textContent || '').trim() === t) || buttons().find(b => (b.textContent || '').includes(t))
   const hasText = (t) => (document.body.textContent || '').includes(t)
   async function waitFor(fn, ms = 8000) {
     const end = Date.now() + ms
@@ -168,6 +168,35 @@
       if (!tab) { window.__step = 'trash tab missing'; return }
       tab.click(); window.__step = 'opened trash tab'
       await waitFor(() => byText('彻底删除'), budget)
+      while (Date.now() < deadline) await tick(150)
+      return
+    }
+
+    if (mode === 'purgeAll') {
+      const tab = await waitFor(() => byText('回收站'))
+      if (!tab) { window.__step = 'trash tab missing'; return }
+      tab.click(); window.__step = 'opened trash tab'
+      await tick(500)
+      const del = await waitFor(() => byText('全部彻底删除'), budget)
+      if (!del) { window.__step = 'purge all button missing'; return }
+      del.click(); window.__step = 'opened purge all dialog'
+      await waitFor(() => hasText('彻底删除回收站里的全部批次'), 4000)
+      while (Date.now() < deadline) await tick(150)
+      return
+    }
+
+    if (mode === 'progress') {
+      const tab = await waitFor(() => byText('回收站'))
+      if (!tab) { window.__step = 'trash tab missing'; return }
+      tab.click(); window.__step = 'opened trash tab'
+      await tick(500)
+      const del = await waitFor(() => byText('彻底删除'), budget)
+      if (!del) { window.__step = 'purge button missing'; return }
+      del.click(); window.__step = 'opened purge dialog'
+      const yes = await waitFor(() => byText('永久删除'), 4000)
+      if (!yes) { window.__step = 'confirm button missing'; return }
+      yes.click(); window.__step = 'confirmed purge'
+      await waitFor(() => hasText('正在彻底删除'), 4000)
       while (Date.now() < deadline) await tick(150)
       return
     }

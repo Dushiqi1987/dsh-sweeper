@@ -28,6 +28,8 @@ let FRESH = false
 // on mount instead of showing an empty tab.
 let KEEP_JOB = process.env.KEEP_JOB === '1'
 let lostPolls = 0
+// ?progress=1 keeps a running move visible so the page's strip can be read.
+let PROGRESS = process.env.PROGRESS === '1'
 const LOST = process.env.LOST || ''
 // An empty page: no folders yet, nothing scanned. "用默认目录" has to work here.
 const EMPTY_ROOTS = process.env.DISK_EMPTY === '1'
@@ -232,6 +234,7 @@ const server = http.createServer(async (req, res) => {
     if (url.searchParams.get('resume') === '1') RESUME = true
     if (url.searchParams.get('warn') === '1') WARNINGS = 5
     if (url.searchParams.get('fresh') === '1') FRESH = true
+    if (url.searchParams.get('progress') === '1') PROGRESS = true
     if (url.searchParams.get('keepJob') === '1') KEEP_JOB = true
     if (url.searchParams.get('keepJob') === '0') KEEP_JOB = false
     try {
@@ -321,6 +324,13 @@ const server = http.createServer(async (req, res) => {
   // Stale-tab walkthrough: `?stale=gone` answers a delete with every row
   // refused (another tab cleaned them first), `?stale=409` answers with the
   // out-of-date token error. Both are states a second tab really hits.
+  if (p === '/plugins/dsh-sweeper/progress') {
+    if (!PROGRESS) return json(res, 200, { progress: null })
+    return json(res, 200, { progress: { kind: 'purge', total: 10, done: 4, failed: 1, startedAt: Date.now(), finished: false } })
+  }
+  if (p === '/plugins/dsh-sweeper/purge' && req.method === 'POST') {
+    return json(res, 200, { all: true, batches: 2, count: 5, bytes: 11068, paths: [], failed: [], missing: 0, id: 'mreplay1-aaaaaa', purged: true })
+  }
   if (p === '/plugins/dsh-sweeper/delete' && req.method === 'POST') {
     if (boom('delete', 500, 'the quarantine rejected every path')) return
     if (STALE === '409') {

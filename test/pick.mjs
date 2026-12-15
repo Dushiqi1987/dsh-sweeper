@@ -6,7 +6,7 @@
  *   node test/pick.mjs
  */
 
-import { decodePickStdout, pickerCommand, pickFolderNative, pickRequestIsRemote, isLoopbackAddress } from '../lib/pick.js'
+import { decodePickStdout, pickerCommand, pickerCommands, pickFolderNative, pickRequestIsRemote, isLoopbackAddress } from '../lib/pick.js'
 
 const fails = []
 const check = (name, ok, detail) => {
@@ -28,6 +28,23 @@ check('macOS uses osascript choose folder', mac && mac.bin === 'osascript' && /c
 const lin = pickerCommand('linux')
 check('Linux uses zenity in directory mode', lin && lin.bin === 'zenity' && lin.args.includes('--directory'))
 check('an unsupported platform has no command', pickerCommand('aix') === null)
+
+// The host process may not have System32 on PATH, so the absolute PowerShell
+// path is preferred and `pwsh` is tried before the bare name.
+const absWin = pickerCommands('win32', { env: { SystemRoot: 'C:\\WINDOWS' }, exists: () => true })
+check('Windows prefers the absolute PowerShell path', absWin[0].bin.toLowerCase().endsWith('windows\\system32\\windowspowershell\\v1.0\\powershell.exe') && absWin[0].args.includes('-STA'), absWin[0].bin)
+check('pwsh is tried before a bare powershell', absWin.map((c) => c.bin).slice(1).join(',') === 'pwsh,powershell', absWin.map((c) => c.bin).join(','))
+const noAbs = pickerCommands('win32', { env: { SystemRoot: 'C:\\WINDOWS' }, exists: () => false })
+check('without the absolute file the bare names are still tried', noAbs.map((c) => c.bin).join(',') === 'pwsh,powershell', noAbs.map((c) => c.bin).join(','))
+
+const winTried = []
+const winExec = (bin, args, opts, cb) => {
+  winTried.push(bin)
+  if (winTried.length === 1) return cb(Object.assign(new Error('nope'), { code: 'ENOENT' }))
+  cb(null, 'CANCELED')
+}
+const winFallback = await pickFolderNative({ platform: 'win32', env: { SystemRoot: 'C:\\WINDOWS' }, exists: () => true, exec: winExec })
+check('Windows falls back to pwsh when the absolute path fails', winFallback.cancelled === true && winTried.length === 2 && winTried[1] === 'pwsh', winTried.join(','))
 
 check('loopback addresses count as local', isLoopbackAddress('127.0.0.1') && isLoopbackAddress('::1') && isLoopbackAddress('::ffff:127.0.0.1') && isLoopbackAddress(''))
 check('a LAN address is not local', isLoopbackAddress('192.168.1.20') === false)

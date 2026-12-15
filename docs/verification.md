@@ -1056,3 +1056,12 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 每个配置目录登记进 `profiles`，`openPage().close()` 现在**等 Chrome 退出后**再删（Windows 上进程没退时目录仍被锁）；`dumpDom` 在 `close` 事件里删。
 - 进程退出时统一 `SIGKILL` 子进程并删目录；启动时回收 2 小时前遗留的 `.chrome-*`（只认这一前缀，不碰别的文件）。
 - 验证：跑完整回放后 `ls -d test/browser/.chrome-*` 为 0；改动前同样一次运行会留下几十上百个目录。清理前 `df` 显示 D: 剩 192 KB，清理后 41 GB。
+
+### 扫描结果里 8.3 短路径的文件不再被误判成「穿过链接」（issue #111）
+
+报告：`%TEMP%\dsh-spill-*\session-*\*.txt` 的 28 个候选，一键清理永远提示没有文件被移动；离线逐条调 `rejectionReason()`，全部返回 `path crosses a link or junction`。原因是路径来自 `%TEMP%` 的 8.3 短名（`C:\Users\<user>~1\...`），而 `fs/promises` 的 `realpath` 会把短名展开成长名，和原文比较必然不相等；`realpathSync` 则不展开。本机 Node 14 与 24 均复现：`realpathSync('C:\Users\…\DSH~1')` 保留短名，`await realpath(...)` 返回 `.dsh`。
+
+- `lib/trash.js`：删掉 `realpath(raw) !== raw` 的字符串比较，改为 `crossesLink()`——从根开始逐级 `lstat`，任何一级是符号链接/联接点才拒绝；文件本身用 `lstat` 判断（链接→同一条拒绝原因，其余非普通文件→`not a regular file`）。短名不是链接，所以不再误杀；穿过联接点仍然拒绝。`realpath` 导入随之移除。
+- `test/trash.mjs` 新增三条：普通文件通过；穿过 junction 的文件仍拒绝；Windows 上取 `note.txt` 的 8.3 短名（PowerShell `FileSystemObject.ShortPath`），断言通过。
+- 反向验证：把 `lib/trash.js` 换回 1.8.0 版本跑同一测试，第三条红（`reason=path crosses a link or junction short=…\DS8AEE~1\linktest\real\note.txt`）；换回新代码 `trash OK`。
+- 全量：`test/trash.mjs`、`test/scan.mjs`、`test/disk.mjs`、`test/disk-state.mjs`、`test/messages.mjs`、`test/contract.mjs`、`test/route-fields.mjs`、`scripts/preflight.mjs` 全绿。

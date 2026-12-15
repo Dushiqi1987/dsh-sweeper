@@ -364,6 +364,9 @@ const server = http.createServer(async (req, res) => {
     })
   }
 
+  if (p === '/plugins/dsh-sweeper/disk/pick' && req.method === 'POST') {
+    return json(res, 200, { ok: true, path: 'C:\\Users\\me\\Desktop\\picked-folder' })
+  }
   if (p === '/plugins/dsh-sweeper/disk/roots') {
     return json(res, 200, { roots: EMPTY_ROOTS ? DEFAULT_ROOTS : diskView().roots, limits: { maxEntries: 600, maxBatch: 30 }, scannedAt: diskView().scannedAt })
   }

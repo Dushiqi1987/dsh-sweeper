@@ -223,6 +223,33 @@ try {
   ok(/无法恢复/.test(purgeText), 'the purge dialog warns that it cannot be undone')
   ok(!/\*\*/.test(purgeText), 'the purge dialog shows no raw markdown')
 
+  // One click empties the whole trash; the dialog has to name what it destroys.
+  ok(/全部彻底删除/.test(trashText), 'the trash header offers a one-click purge all')
+  const purgeAllDom = await dumpDom(`http://127.0.0.1:${PORT}/?mode=purgeAll&stop=3000`)
+  const purgeAllText = purgeAllDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+  ok(/彻底删除回收站里的全部批次/.test(purgeAllText), 'the purge-all dialog names the whole trash')
+  ok(/4 个批次/.test(purgeAllText) && /无法恢复/.test(purgeAllText), 'the purge-all dialog says how much goes and that it is final')
+  ok(!/\*\*/.test(purgeAllText), 'the purge-all dialog shows no raw markdown')
+
+  // A purge in flight shows a count; a spinner alone reads as frozen.
+  const progServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    env: { ...process.env, PORT: String(PORT + 13), PROGRESS: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let progReady = false
+  progServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) progReady = true })
+  try {
+    for (let i = 0; i < 50 && !progReady; i++) await wait(100)
+    if (!progReady) throw new Error('progress replay server did not start')
+    const progDom = await dumpDom(`http://127.0.0.1:${PORT + 13}/?mode=progress&stop=5000`)
+    const progText = progDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    ok(/正在彻底删除/.test(progText), 'a running purge is shown as running')
+    ok(/<b[^>]*>4<\/b> \/ <span[^>]*>10/.test(progText), 'the progress strip shows how many of how many')
+    ok(/跳过 1 个/.test(progText), 'files that could not be removed are counted in the strip')
+  } finally {
+    progServer.kill()
+  }
+
   // Starting a deep pass with a token from an older report used to leave a
   // dead error card whose "retry" button could never work. The page should
   // rescan instead, which shows up as an extra /report call and exactly one

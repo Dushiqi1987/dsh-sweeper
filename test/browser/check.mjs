@@ -411,6 +411,18 @@ try {
       ok(!/先添加至少一个目录/.test(after), 'the defaults button does not ask for a folder it was offering')
       ok(/Temp/.test(after), 'the defaults are filled in as folders after the click')
       ok(/随便删/.test(after), 'and the scan really ran on them')
+
+      // The folder input has an installer-style picker: the host opens the OS
+      // dialog and hands back the path.
+      const pickHit = await emptyPage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.indexOf('选择文件夹') >= 0); if (!b) return false; b.click(); return true })()")
+      ok(pickHit === true, 'the folder picker button is offered')
+      let picked = ''
+      for (let i = 0; i < 30; i++) {
+        await wait(150)
+        picked = await emptyPage.evaluate('document.body.innerText')
+        if (/picked-folder/.test(picked)) break
+      }
+      ok(/picked-folder/.test(picked), 'a folder picked in the dialog lands on the folder list')
     } finally {
       if (emptyPage) emptyPage.close()
       emptyServer.kill()

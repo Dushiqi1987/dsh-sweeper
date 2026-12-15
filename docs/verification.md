@@ -1065,3 +1065,11 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - `test/trash.mjs` 新增三条：普通文件通过；穿过 junction 的文件仍拒绝；Windows 上取 `note.txt` 的 8.3 短名（PowerShell `FileSystemObject.ShortPath`），断言通过。
 - 反向验证：把 `lib/trash.js` 换回 1.8.0 版本跑同一测试，第三条红（`reason=path crosses a link or junction short=…\DS8AEE~1\linktest\real\note.txt`）；换回新代码 `trash OK`。
 - 全量：`test/trash.mjs`、`test/scan.mjs`、`test/disk.mjs`、`test/disk-state.mjs`、`test/messages.mjs`、`test/contract.mjs`、`test/route-fields.mjs`、`scripts/preflight.mjs` 全绿。
+
+## 磁盘页「选择文件夹…」用系统对话框挑目录（2026-12-15）
+
+- 需求：把磁盘页的路径输入加一个安装程序式的「选择文件夹」按钮，而不是让用户手打路径。浏览器出于安全拿不到所选文件夹的绝对路径，所以对话框由宿主弹出，路径通过 `/plugins/dsh-sweeper/disk/pick` 返回。
+- `lib/pick.js`：优先宿主自带的 `directoryPicker` 原生能力（`kind: 'native'`）；没有就自己起子进程——Windows 用 PowerShell `FolderBrowserDialog`（结果以 base64(UTF-8) 输出，中文文件夹名不会在 GBK 控制台里变乱码），macOS 用 `osascript choose folder`，Linux 用 `zenity`，找不到再退 `kdialog`。超时 120 秒、SIGKILL 杀掉，取消与失败分开返回。非本机浏览器（`x-forwarded-for` 或 socket 对端不是回环地址）在启动子进程前直接 409 拒绝，避免弹出一个对方看不到的模态框。`DSH_SWEEPER_NO_NATIVE_DIALOG=1` 可关闭，供无界面宿主使用。
+- `test/pick.mjs`（新增，20 条）：base64 中文路径解码、CANCELED、三种平台的命令形态、回环/局域网判定、成功/取消/超时/找不到程序/zenity 退 kdialog/不支持的系统/禁用开关。全部用假的 `exec`，不会在开发机上真的弹框。
+- 浏览器回放（`test/browser/check.mjs`，Node 24）：空目录页点「选择文件夹…」，mock 的 `/disk/pick` 返回 `C:\Users\me\Desktop\picked-folder`，断言该路径随后出现在目录列表里。`test/messages.mjs` 101/101 映射（新增 method not allowed、远端页面等 7 条）。
+- 路由字段、契约、注入、磁盘、回收站、preflight 全绿。

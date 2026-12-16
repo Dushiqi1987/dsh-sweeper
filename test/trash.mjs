@@ -301,6 +301,29 @@ check('a plain error keeps its message', moveReason(new Error('boom')) === 'Erro
   check('purging an empty trash answers cleanly', again.batches === 0 && again.count === 0 && again.failed.length === 0, JSON.stringify(again))
 }
 
+// ── purging one batch reports where it is, not just where it ended ───────────
+{
+  const box = join(work, 'purge-progress')
+  await mkdir(box, { recursive: true })
+  // Forty files is more than one delete group, so there must be a report before the last.
+  const total = 40
+  const files = []
+  for (let i = 0; i < total; i++) {
+    const f = join(box, 'u' + i + '.log')
+    await writeFile(f, 'x'.repeat(16))
+    files.push(item(f, 16))
+  }
+  const moved = await quarantine(files, { note: 'purge progress' })
+  const seen = []
+  const gone = await purge(moved.batch.id, { onProgress: (p) => seen.push(p) })
+  check('purging one batch reports progress while it runs',
+    seen.length >= 2 && seen[0].done > 0 && seen[0].done < seen[0].total && seen[0].total === total, JSON.stringify(seen))
+  const last = seen[seen.length - 1] || {}
+  check('the last purge report reaches the total', last.done === total && last.total === total && (seen[0] || {}).done < total, JSON.stringify(last))
+  check('the batch is gone after a reported purge',
+    gone.purged === true && gone.count === total && !(await listBatches()).some((b) => b.id === moved.batch.id), JSON.stringify(gone))
+}
+
 await rm(root, { recursive: true, force: true })
 console.log(fails.length ? '\nFAIL\n- ' + fails.join('\n- ') : '\ntrash OK')
 process.exitCode = fails.length ? 1 : 0

@@ -98,6 +98,14 @@ const statusAt = source.findIndex((l) => /BASE \+ '\/status'/.test(l))
 const purgeBody = purgeAt > 0 && statusAt > purgeAt ? source.slice(purgeAt, statusAt).join('\n') : ''
 ok(/noteDiskChanged\(\)/.test(purgeBody), 'a purge invalidates the report and the deep plan', purgeAt)
 
+// Deleting one batch used to run with no progress at all: the strip stayed at
+// "0 / 0" until the files were gone. The single-batch branch has to open a
+// 'purge' report and hand the tick to purge(), just like the empty-all branch.
+const purgeTickAt = source.findIndex((l) => /gone = await purge\(body\.batchId, \{ onProgress/.test(l))
+ok(purgeTickAt > purgeAt && /progress\.tick\(p\)/.test(source[purgeTickAt] || ''), 'a single-batch purge reports the files it removes', purgeTickAt)
+ok(purgeTickAt > purgeAt && source.slice(purgeAt, purgeTickAt).some((l) => /progress\.begin\('purge', 0\)/.test(l)), 'a single-batch purge opens a progress report', purgeTickAt)
+ok(source.slice(purgeTickAt, purgeTickAt + 5).some((l) => /progress\.end\(\)/.test(l)), 'a single-batch purge closes its progress report', purgeTickAt)
+
 const freshness = source.findIndex((l) => /const planFresh = !!deepPlan && deepPlanAt > 0 && Date\.now\(\) - deepPlanAt < cacheMs/.test(l))
 ok(freshness > startAt, 'starting a pass re-plans once the cached plan is stale or invalidated', freshness)
 

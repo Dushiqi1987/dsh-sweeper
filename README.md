@@ -125,7 +125,7 @@ publishing → Add publisher → GitHub Actions**，填
 | GET | `/plugins/dsh-sweeper/trash` | 回收站批次列表 |
 | POST | `/plugins/dsh-sweeper/restore` | `{batchId}`，整批恢复 |
 | POST | `/plugins/dsh-sweeper/purge` | `{batchId, confirmed:true}` 永久删除该批次；`{all:true, confirmed:true}` 一次永久删除回收站里的全部批次，返回 `{batches,count,bytes,paths,failed,missing}` |
-| GET | `/plugins/dsh-sweeper/progress` | 正在进行的移动/永久删除进度：`{progress:{kind,total,done,failed,finished}}`，空闲时 `progress:null` |
+| GET | `/plugins/dsh-sweeper/progress` | 正在进行的移动/永久删除进度：`{progress:{kind,total,done,failed,finished,startedAt}}`，空闲时 `progress:null`；一次操作结束后保留最后一次报告，下一次操作开始时替换 |
 | GET | `/plugins/dsh-sweeper/deep/plan` | 深度清理预演：哪些闲置对话会被送进模型、各带多少候选、预计 token（`?refresh=1` 强制，默认缓存 60s） |
 | POST | `/plugins/dsh-sweeper/deep/start` | `{token, consent:true}`，启动深度分析（最多 4 段并发），立即返回 `jobId`；未带 `consent` 返回 400 |
 | GET | `/plugins/dsh-sweeper/deep/status` | 当前任务进度与已收集结果（客户端每 900ms 拉一次） |
@@ -303,7 +303,7 @@ node test/browser/check.mjs        # 需要本机有 Chrome/Edge，或 CHROME=<p
 - **损坏批次的体积也是递归算的**：计数和体积来自同一遍遍历；数到上限时两个数字都写「至少」，不会出现「200 个文件 · 0 B」。
 - **「彻底删除」这一步不撒谎**：损坏批次的文件数只数到 2,000，对话框写「至少 2,000 个文件」，和列表里同一口径；数字也统一按千分位显示。
 - **回收站可以一键清空**：回收站页签右上角有「全部彻底删除」，确认框会先写清要删几个批次、几个文件、多大，再说「无法恢复」；个别批次被别的程序占用删不掉时，其余的照样删，结果里会写哪个没删掉和原因。
-- **移动和永久删除都有进度**：搬几百个文件或清空回收站时，页头下方会显示「正在移到回收站… / 正在彻底删除… 4 / 600（跳过 N 个）」和进度条，不再是转圈看不出死活；同时移动时每 8 个文件一组并发，比逐个等更快，失败或消失的文件不会拖住同组其他文件。
+- **移动和永久删除都有进度**：搬几百个文件或清空回收站时，页头下方会显示「正在移到回收站… / 正在彻底删除… 4 / 600（跳过 N 个）」和进度条，不再是转圈看不出死活；同时移动时每 8 个文件一组并发，比逐个等更快，失败或消失的文件不会拖住同组其他文件。 对单个批次点「彻底删除」同样有进度：宿主按 32 个文件一组删除、每删完一组上报一次，页头从 `32 / 600` 一直走到完成，不再停在 `0 / 0`。
 - **页面读的字段，路由一定发**：`test/route-fields.mjs` 从 `lib/client.js` 抽出页面读的每个字段，逐条核对服务端真的会发——现在覆盖 `/review` 响应、深度计划视图、深度任务视图、扫描报告（`scan()` 的返回 + `publish()` 的装饰）、回收站批次与 `/trash`。上一版只核对 `/review`，就是它抓到 `hintsCapped` 只写进提示词没写进响应；这一轮扩到四组，负向验证是把 `planView` 的 `more` 改名后立刻报「the deep plan view never sends: more」。
 - **回收站不会为了报一个数字去扫整棵树**：清单损坏的批次靠数文件来报数量，数到 2,000 个就停，页面写「至少 2,000 个文件」，而不是让每次刷新都遍历几万个文件。
 - **清单外文件太多时会说「至少」**：模型复核的清单外文件最多收集 160 个、提交 80 个；命中上限时页面写「清单外文件至少 N 个……磁盘上还有更多没有列出来」，提示词里也会告诉模型这份清单不完整。

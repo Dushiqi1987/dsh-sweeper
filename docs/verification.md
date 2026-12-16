@@ -1083,3 +1083,13 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 测试：`test/trash.mjs` 新增 8 条（分组移动、最后一条进度到达总数、消失文件报错且不阻塞同组、purgeAll 清空/路径/字节/空回收站幂等）；`test/browser/check.mjs` 新增 7 条（按钮、确认框文案、运行中进度与跳过计数），新增 `mode=purgeAll`/`mode=progress` 与 mock `/purge`、`/progress`。
 - 反向验证：删掉 `reportProgress()` 调用 → trash 测试 2 条红；删掉回收站标题栏按钮 → 浏览器回放 3 条红；恢复后全绿。
 - 全量：trash/disk/deep/disk-state/messages/contract/route-fields/preflight 与浏览器回放全部通过。
+
+## 单批彻底删除也有真实进度（2026-12-16）
+
+- 现象：回收站里对单个批次点「彻底删除」，页头进度条一直停在 `0 / 0`，直到整批删完。`/purge` 的 `{all:true}` 分支会 `progress.begin('purge', 0)` 并回调 tick，单批分支却直接 `await purge(body.batchId)`；`lib/trash.js` 的 `purge(id)` 也没有 `meta.onProgress`，内部只有一次 `rm(dir, {recursive:true,force:true})`。
+- `lib/trash.js`：新增 `PURGE_GROUP = 32` 与 `purgeableName()`（清单项必须是批内平面文件名，含 `..`、`/`、`\\` 的不逐个删）；`purge(id, meta = {})` 有清单时按 32 个一组 `rm(join(dir, e.rel), { force:true })` 并发删除，每组后 `meta.onProgress({done,total,failed:0})`，最后再 `rm(dir, {recursive:true,force:true})` 清掉清单、journal 与损坏批次的残留；文件被占用仍是 409 `BATCH_IN_USE`。损坏/无清单的批次没有可走的列表，`rm` 完报告一次 `count / count`。
+- `lib/index.js`：单批分支改为 `progress.begin('purge', 0)` → `purge(body.batchId, { onProgress: (p) => progress.tick(p) })` → `finally progress.end()`，与 `{all:true}` 分支同一套报告。
+- 测试：`test/trash.mjs` 新增 3 条（40 个文件一次 `purge` 带 `onProgress`：至少 2 次报告且第一次 `0 < done < total`、`total === 40`；最后一次 `done === total`；批次事后确实不在回收站）。`test/bookkeeping.mjs` 新增 3 条结构检查：单批分支要 `progress.begin('purge', 0)`、把 tick 传给 `purge`、并 `progress.end()`。
+- 反向验证：先写红——修复前 `node test/trash.mjs` 两条新断言 ✗（`seen=[]`）；修好后撤掉循环里的 `report(...)` 调用 → 同两条 ✗，恢复后 `trash OK`。把 `/purge` 单批分支改回旧的一行 `const gone = await purge(body.batchId)` → bookkeeping 三条新检查里两条 ✗（`purgeTickAt = -1`；随后把“opens”那条也加上 `purgeTickAt > purgeAt` 的守卫），恢复后三条 ✓。全量 `node test/trash.mjs`、`node test/bookkeeping.mjs` 通过。
+- 走偏后回退的记录：一度在 `lib/client.js` 的 `watchProgress` 里按 `startedAt < 点击时刻` 过滤上次的 `finished:true` 报告，并把 `stopWatching` 放在请求 finally 里清进度。真浏览器里没问题，但无头回放用 `--virtual-time-budget` 虚拟时钟，页面的 `Date.now()` 远大于 mock 的真实时间，guard 把所有进度都当成旧的过滤掉；而 mock 的 POST 立即返回，`finally` 一清就让“正在运行”的进度条消失。最终判定该 guard 不是必需的（首次轮询在 300 ms 后，届时新操作早已 `progress.begin`），把客户端改动与 `STALE_PROGRESS` 回放场景全部回退，只保留服务端修复；最终浏览器回放 111 条 PASS、0 FAIL。
+- 全量：`scripts/preflight.mjs`、`scripts/selfcheck.mjs`、paths / scan / same / deep / trash / messages / market-listing / review / bookkeeping / route-fields / disk-state / inject / pick / disk / agent / screenshots / contract 全部通过；`test/harness.js` ALL STATES OK；Node 24 无头 Chrome 回放 `test/browser/check.mjs` 111 PASS / 0 FAIL。

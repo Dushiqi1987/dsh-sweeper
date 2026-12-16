@@ -143,6 +143,19 @@ ok(
   noticeAt,
 )
 
+// A disk row whose file was deleted behind our back used to stay on the page:
+// the route declared `vanished` and answered `gone: vanished`, but nothing
+// ever pushed a key into it. The page only removes rows named by `gone` (or by
+// the "not in the current disk list" refusal), so the dead row stayed until a
+// full rescan. The host's own selftest (disk-e2e-vanished) proves the
+// behaviour; this check keeps the route from silently losing the record again.
+const diskDelAt = source.findIndex((l) => /BASE \+ '\/disk\/delete'/.test(l))
+const healthAt = source.findIndex((l) => /BASE \+ '\/health'/.test(l))
+const diskDelBody = diskDelAt > 0 && healthAt > diskDelAt ? source.slice(diskDelAt, healthAt).join('\n') : ''
+ok(/vanished\.push\(key\)/.test(diskDelBody), 'a disk row proved gone is recorded in vanished', diskDelAt)
+ok(/forgetGoneRows\(state, vanished\)/.test(diskDelBody), 'the rows proved gone leave the disk list', diskDelAt)
+ok(/gone: vanished/.test(diskDelBody), 'the answer names the gone keys the page has to remove', diskDelAt)
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

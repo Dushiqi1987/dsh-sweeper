@@ -46,6 +46,11 @@ const root = path.resolve(here, '..')             // test/
 const repo = path.resolve(here, '..', '..')       // package root
 
 const SEEN = { report: 0, start: 0, review: 0 }
+// Batches restored through POST /restore leave /trash, as they do on the host.
+const RESTORED = new Set()
+// DISK_BATCH=1 adds a batch from the disk tab, whose restore has to mention
+// that the disk page needs a rescan before the files show up there again.
+const DISK_BATCH = process.env.DISK_BATCH === '1'
 
 const STATIC = {
   '/': path.join(here, 'page.html'),
@@ -286,15 +291,22 @@ const server = http.createServer(async (req, res) => {
   if (p === '/plugins/dsh-sweeper/trash') {
     if (boom('trash', 500, 'the quarantine index could not be read')) return
     if (EMPTY) return json(res, 200, { root: REPORT.trashRoot, batches: [] })
-    return json(res, 200, {
-    root: REPORT.trashRoot,
-    batches: [
+    const all = DISK_BATCH ? [{ id: 'mreplay5-eeeeee', count: 3, bytes: 196608, createdAt: 1795300003226, note: 'disk cleanup' }] : []
+    all.push(
       { id: 'mreplay1-aaaaaa', count: 5, bytes: 11068, createdAt: 1795278403226, note: 'deep review' },
       { id: 'mreplay2-bbbbbb', count: 1, bytes: 76317, createdAt: 1795192003226, note: 'scan' },
       { id: 'mreplay3-cccccc', count: 2, bytes: 4120, createdAt: 1795105003226, note: 'model proposal' },
       { id: 'mreplay4-dddddd', count: 2000, countCapped: true, bytes: 512000, createdAt: 0, note: '', damaged: true },
-    ],
-  })
+    )
+    return json(res, 200, { root: REPORT.trashRoot, batches: all.filter((b) => !RESTORED.has(b.id)) })
+  }
+  if (p === '/plugins/dsh-sweeper/restore' && req.method === 'POST') {
+    const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
+    const counts = { 'mreplay5-eeeeee': 3, 'mreplay1-aaaaaa': 5, 'mreplay2-bbbbbb': 1, 'mreplay3-cccccc': 2 }
+    if (!body || typeof body.batchId !== 'string' || !Object.prototype.hasOwnProperty.call(counts, body.batchId)) return json(res, 404, { error: 'no such batch' })
+    if (RESTORED.has(body.batchId)) return json(res, 404, { error: 'no such batch' })
+    RESTORED.add(body.batchId)
+    return json(res, 200, { restored: counts[body.batchId], failed: [], restoredPaths: [], batchId: body.batchId })
   }
   if (p === '/plugins/dsh-sweeper/deep/plan') {
     if (boom('deep', 503, 'the model provider is not reachable right now')) return

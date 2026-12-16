@@ -1052,6 +1052,58 @@ try {
   }
 }
 
+// ── restoring a batch from the trash tab: the host puts the files back, so the
+// page has to say so. It used to throw "batches is not defined" after the
+// restore had already succeeded, toast a red failure and leave the batch (and
+// the trash count) on screen as if nothing happened.
+{
+  const restoreServers = []
+  const openRestore = async (port) => {
+    const srv = spawn(process.execPath, [path.join(here, 'server.mjs')], { env: { ...process.env, PORT: String(port), DISK_BATCH: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
+    restoreServers.push(srv)
+    let ready = false
+    srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+    for (let i = 0; i < 80 && !ready; i++) await wait(100)
+    if (!ready) throw new Error('restore replay server did not start on ' + port)
+    return srv
+  }
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    try {
+      await openRestore(PORT + 18)
+      const restorePage = await openPage(`http://127.0.0.1:${PORT + 18}/?mode=tab&tab=trash&stop=12000`)
+      try {
+        const bodyText = async () => String(await restorePage.evaluate('document.body ? document.body.innerText : ""'))
+        let text = ''
+        for (let i = 0; i < 100; i++) { text = await bodyText(); if (text.includes('磁盘清理') && text.includes('恢复')) break; await wait(100) }
+        const clicked = await restorePage.evaluate("(() => { const card = [...document.querySelectorAll('.sw-card')].find((c) => c.innerText.includes('磁盘清理')); const b = card && [...card.querySelectorAll('button')].find((x) => x.textContent.trim() === '恢复'); if (!b) return 'no restore button'; b.click(); return 'ok' })()")
+        let toast = ''
+        let after = ''
+        if (clicked === 'ok') {
+          for (let i = 0; i < 60; i++) {
+            toast = await restorePage.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()")
+            if (toast.includes('已恢复') || toast.includes('恢复失败')) break
+            await wait(100)
+          }
+          for (let i = 0; i < 30; i++) { after = await bodyText(); if (!after.includes('mreplay5-eeeeee')) break; await wait(100) }
+        }
+        ok(clicked === 'ok', 'the trash tab offers 恢复 for a disk batch: ' + clicked)
+        ok(toast.includes('已恢复 3 个文件') && toast.includes('磁盘页要重新扫描才会看到它们'), 'a restored batch is announced as restored, with the disk-page hint: ' + (toast || 'no toast'))
+        ok(!/恢复失败|batches is not defined/.test(toast), 'a successful restore is not reported as a failure')
+        ok(!after.includes('mreplay5-eeeeee'), 'the restored batch leaves the list without a manual refresh')
+      } finally {
+        await restorePage.close()
+      }
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      for (const srv of restoreServers) srv.kill()
+    }
+  } else {
+    console.log('SKIP: restore toast needs Node 21+ (WebSocket)')
+  }
+}
+
 // A live page, so a check can click and then read the state that follows. The
 // DOM dumps below are frozen at load; this is the only way to see an update.
 async function openPage(url) {

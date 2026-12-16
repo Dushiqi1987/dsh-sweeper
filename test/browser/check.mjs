@@ -960,6 +960,98 @@ try {
   }
 }
 
+// ── feedback while files move: a real progress strip, and a failure that looks
+// like one. A disk move used to call quarantine() with no report: the strip sat
+// at "0 / 0" (or showed a stale report and then vanished). And a move the host
+// refused was toasted with tone 'bad', which Toast does not know — it drew it
+// in its success green with no "failed" in front. The replay server can hold a
+// move open (DISK_STATE=slowMove) and refuse one (DISK_STATE=deleteFails); the
+// host's own selftest (disk-e2e-progress) proves the host really publishes
+// the report.
+{
+  const moveServers = []
+  const openMove = async (port, state) => {
+    const srv = spawn(process.execPath, [path.join(here, 'server.mjs')], { env: { ...process.env, PORT: String(port), DISK_STATE: state }, stdio: ['ignore', 'pipe', 'pipe'] })
+    moveServers.push(srv)
+    let ready = false
+    srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+    for (let i = 0; i < 80 && !ready; i++) await wait(100)
+    if (!ready) throw new Error('move replay server did not start on ' + port)
+    return srv
+  }
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    try {
+      // 1) A move that takes a couple of seconds: the strip has to show the
+      //    running "move" report from /progress (0 / 1), then give way to the
+      //    done toast and clear once the report is finished.
+      await openMove(PORT + 16, 'slowMove')
+      const slowPage = await openPage(`http://127.0.0.1:${PORT + 16}/?mode=disk&stop=6000`)
+      try {
+        const bodyText = async () => String(await slowPage.evaluate('document.body ? document.body.innerText : ""'))
+        let text = ''
+        for (let i = 0; i < 100; i++) { text = await bodyText(); if (text.includes('msi9f2')) break; await wait(100) }
+        const picked = await slowPage.evaluate("(() => { const b = [...document.querySelectorAll('input[type=checkbox]')].find((x) => !x.getAttribute('aria-label')); if (!b) return 'no row checkbox'; b.click(); return 'ok' })()")
+        const opened = await slowPage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站'); if (!b) return 'no button'; b.click(); return 'ok' })()")
+        if (picked === 'ok' && opened === 'ok') {
+          await slowPage.evaluate("(() => { const d = document.querySelector('[role=dialog]'); const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站'); if (b) b.click(); return 'ok' })()")
+          let during = ''
+          for (let i = 0; i < 20; i++) {
+            during = await bodyText()
+            if (/正在移到回收站…\s*0 \/ 1/.test(during)) break
+            await wait(100)
+          }
+          ok(/正在移到回收站…\s*0 \/ 1/.test(during), 'while a move runs the strip counts the files already moved out of the picked total: ' + (during.match(/正在移到回收站[^\n]*/) || ['none'])[0])
+          let done = ''
+          for (let i = 0; i < 60; i++) { done = await bodyText(); if (done.includes('已移到回收站：1 个文件')) break; await wait(100) }
+          ok(done.includes('已移到回收站：1 个文件'), 'after the move the strip is replaced by the done toast')
+          let cleared = ''
+          for (let i = 0; i < 30; i++) { cleared = await bodyText(); if (!cleared.includes('正在移到回收站')) break; await wait(100) }
+          ok(!cleared.includes('正在移到回收站'), 'the strip clears once the finished report is read')
+        } else {
+          ok(false, 'the row and the move button are there for the slow move: ' + picked + ' / ' + opened)
+        }
+      } finally {
+        await slowPage.close()
+      }
+
+      // 2) A move the host refuses: the toast is an error (red, "move to trash
+      //    failed" in front), not a green success notice.
+      await openMove(PORT + 17, 'deleteFails')
+      const failPage = await openPage(`http://127.0.0.1:${PORT + 17}/?mode=disk&stop=6000`)
+      try {
+        const bodyText = async () => String(await failPage.evaluate('document.body ? document.body.innerText : ""'))
+        let text = ''
+        for (let i = 0; i < 100; i++) { text = await bodyText(); if (text.includes('msi9f2')) break; await wait(100) }
+        await failPage.evaluate("(() => { const b = [...document.querySelectorAll('input[type=checkbox]')].find((x) => !x.getAttribute('aria-label')); if (b) b.click(); return 'ok' })()")
+        await failPage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站'); if (b) b.click(); return 'ok' })()")
+        await failPage.evaluate("(() => { const d = document.querySelector('[role=dialog]'); const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站'); if (b) b.click(); return 'ok' })()")
+        let info = null
+        for (let i = 0; i < 60; i++) {
+          info = await failPage.evaluate(`(() => {
+            const t = document.querySelector('.sw-toast')
+            if (!t) return null
+            const probe = (color) => { const d = document.createElement('div'); d.style.borderLeft = '3px solid ' + color; document.body.appendChild(d); const c = getComputedStyle(d).borderLeftColor; d.remove(); return c }
+            return { text: t.textContent, color: getComputedStyle(t).borderLeftColor, danger: probe('var(--dsw-alias-state-error-primary, #d33b3b)'), success: probe('var(--dsw-alias-state-success-primary, #2f9e5f)') }
+          })()`)
+          if (info && info.text.includes('移到回收站失败')) break
+          await wait(100)
+        }
+        ok(!!info && info.text.includes('移到回收站失败：磁盘列表已经过期（可能重新扫描过），重新扫描再看'), 'a refused move is toasted with "failed" in front and the reason: ' + (info ? info.text : 'no toast'))
+        ok(!!info && info.color === info.danger && info.color !== info.success, 'a refused move is drawn in the error colour, not the success green: ' + (info ? info.color + ' vs danger ' + info.danger + ' / success ' + info.success : 'no toast'))
+      } finally {
+        await failPage.close()
+      }
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      for (const srv of moveServers) srv.kill()
+    }
+  } else {
+    console.log('SKIP: move progress and failure toasts need Node 21+ (WebSocket)')
+  }
+}
+
 // A live page, so a check can click and then read the state that follows. The
 // DOM dumps below are frozen at load; this is the only way to see an update.
 async function openPage(url) {

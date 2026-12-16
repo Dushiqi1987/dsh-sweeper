@@ -30,6 +30,9 @@ let KEEP_JOB = process.env.KEEP_JOB === '1'
 let lostPolls = 0
 // ?progress=1 keeps a running move visible so the page's strip can be read.
 let PROGRESS = process.env.PROGRESS === '1'
+// A purge that could only remove some files: `single` answers a one-batch
+// purge, `all` answers emptying the whole trash.
+const PURGE_PARTIAL = process.env.PURGE_PARTIAL || ''
 const LOST = process.env.LOST || ''
 // An empty page: no folders yet, nothing scanned. "用默认目录" has to work here.
 const EMPTY_ROOTS = process.env.DISK_EMPTY === '1'
@@ -329,6 +332,20 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { progress: { kind: 'purge', total: 10, done: 4, failed: 1, startedAt: Date.now(), finished: false } })
   }
   if (p === '/plugins/dsh-sweeper/purge' && req.method === 'POST') {
+    if (PURGE_PARTIAL === 'single') {
+      return json(res, 200, {
+        id: 'mreplay1-aaaaaa', purged: false, partial: true, missing: false,
+        count: 7, bytes: 9000, paths: [], remaining: 2, remainingBytes: 4200,
+        failed: [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp\\held.tmp', reason: 'the file is still open by another program' }],
+      })
+    }
+    if (PURGE_PARTIAL === 'all') {
+      return json(res, 200, {
+        all: true, batches: 1, count: 7, bytes: 9000, paths: [], missing: 0,
+        failed: [{ batchId: 'mreplay2-bbbbbb', reason: 'the file is still open by another program' }],
+        partial: [{ batchId: 'mreplay1-aaaaaa', removed: 5, remaining: 2, reason: 'the file is still open by another program' }],
+      })
+    }
     return json(res, 200, { all: true, batches: 2, count: 5, bytes: 11068, paths: [], failed: [], missing: 0, id: 'mreplay1-aaaaaa', purged: true })
   }
   if (p === '/plugins/dsh-sweeper/delete' && req.method === 'POST') {

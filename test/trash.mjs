@@ -324,6 +324,132 @@ check('a plain error keeps its message', moveReason(new Error('boom')) === 'Erro
     gone.purged === true && gone.count === total && !(await listBatches()).some((b) => b.id === moved.batch.id), JSON.stringify(gone))
 }
 
+// ── a purge that cannot remove every file says what went and what stayed ────
+{
+  // A folder where a quarantined file used to be cannot be removed by rm()
+  // without recursive, so it stands in for a file another program holds open.
+  const block = async (p) => {
+    await rm(p)
+    await mkdir(p)
+    await writeFile(join(p, 'child.txt'), 'in the way')
+  }
+  const unblock = async (p) => {
+    await rm(p, { recursive: true, force: true })
+    await writeFile(p, 'x'.repeat(16))
+  }
+  // Forty files span two delete groups. One file per group is blocked.
+  const box = join(work, 'purge-blocked')
+  await mkdir(box, { recursive: true })
+  const files = []
+  for (let i = 0; i < 40; i++) {
+    const f = join(box, 'b' + i + '.log')
+    await writeFile(f, 'x'.repeat(16))
+    files.push(item(f, 16))
+  }
+  const held = await quarantine(files, { note: 'blocked purge' })
+  const id = held.batch.id
+  const dir = join(trashRoot(), id)
+  const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+  const first = manifest.entries[0]
+  const second = manifest.entries[35]
+  await block(join(dir, first.rel))
+  await block(join(dir, second.rel))
+
+  const seen = []
+  const part = await purge(id, { onProgress: (p) => seen.push(p) })
+  check('a purge that cannot remove every file reports a partial purge',
+    part.partial === true && part.purged === false && part.remaining === 2 && part.failed.length === 2, JSON.stringify(part))
+  check('it counts and names only the files it really removed',
+    part.count === 38 && part.bytes === 38 * 16 && part.paths.length === 38 && !part.paths.includes(first.orig) && !part.paths.includes(second.orig), 'count=' + part.count + ' paths=' + part.paths.length)
+  check('the remaining files keep their size and a readable reason',
+    part.remainingBytes === 32 && part.failed.every((f) => f.reason === 'the file inside the batch was replaced by a folder'), JSON.stringify(part.failed))
+  const lastPart = seen[seen.length - 1] || {}
+  check('the progress strip is told how many files did not go',
+    lastPart.done === 40 && lastPart.total === 40 && lastPart.failed === 2 && (seen[0] || {}).failed >= 1, JSON.stringify(seen))
+  const still = (await listBatches()).find((b) => b.id === id)
+  check('the batch stays in the trash and counts only what is left',
+    !!still && still.count === 2 && still.bytes === 32, JSON.stringify(still))
+  const kept = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+  check('the manifest keeps exactly the files that stayed',
+    kept.entries.length === 2 && kept.entries.every((e) => e.orig === first.orig || e.orig === second.orig), JSON.stringify(kept.entries))
+
+  // Once nothing blocks it any more, the same batch finishes cleanly.
+  await unblock(join(dir, first.rel))
+  await unblock(join(dir, second.rel))
+  const done = await purge(id)
+  check('a blocked batch finishes cleanly once the blocker is gone',
+    done.purged === true && done.partial === undefined && done.count === 2 && done.bytes === 32 && done.paths.length === 2 && !(await listBatches()).some((b) => b.id === id), JSON.stringify(done))
+}
+
+// ── a batch where nothing could be removed stays refused and uncounted ───────
+{
+  const box = join(work, 'purge-all-blocked')
+  await mkdir(box, { recursive: true })
+  const f = join(box, 'one.log')
+  await writeFile(f, 'x'.repeat(16))
+  const res = await quarantine([item(f, 16)], { note: 'all blocked' })
+  const id = res.batch.id
+  const dir = join(trashRoot(), id)
+  const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+  const p = join(dir, manifest.entries[0].rel)
+  await rm(p)
+  await mkdir(p)
+  await writeFile(join(p, 'child.txt'), 'in the way')
+  let err = null
+  try { await purge(id) } catch (e) { err = e }
+  check('a batch where nothing could be removed is still refused as busy',
+    !!err && err.status === 409 && err.code === 'BATCH_IN_USE', err && (err.code + ': ' + err.message))
+  const still = (await listBatches()).find((b) => b.id === id)
+  check('and nothing was counted as deleted', !!still && still.count === 1, JSON.stringify(still))
+  await rm(p, { recursive: true, force: true })
+  await writeFile(p, 'x'.repeat(16))
+  const retry = await purge(id)
+  check('the refused batch can be purged once the file is removable', retry.purged === true && retry.count === 1, JSON.stringify(retry))
+}
+
+// ── emptying the trash with one blocked file among several batches ───────────
+{
+  await purgeAll()
+  const mk = async (name, n) => {
+    const box = join(work, name)
+    await mkdir(box, { recursive: true })
+    const files = []
+    for (let i = 0; i < n; i++) {
+      const f = join(box, 'c' + i + '.txt')
+      await writeFile(f, 'y'.repeat(24))
+      files.push(item(f, 24))
+    }
+    const res = await quarantine(files, { note: name })
+    return res.batch.id
+  }
+  const plainA = await mk('all-plain-a', 2)
+  const mixed = await mk('all-mixed', 3)
+  const plainB = await mk('all-plain-b', 1)
+  const dir = join(trashRoot(), mixed)
+  const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+  const blocked = manifest.entries[1]
+  const bp = join(dir, blocked.rel)
+  await rm(bp)
+  await mkdir(bp)
+  await writeFile(join(bp, 'child.txt'), 'in the way')
+
+  const all = await purgeAll()
+  check('purgeAll names the batches that were only partly removed',
+    all.partial.length === 1 && all.partial[0].batchId === mixed && all.partial[0].removed === 2 && all.partial[0].remaining === 1
+      && all.partial[0].reason === 'the file inside the batch was replaced by a folder', JSON.stringify(all.partial))
+  check('purgeAll counts only whole batches as deleted', all.batches === 2 && all.failed.length === 0 && all.missing === 0, JSON.stringify(all))
+  check('purgeAll counts and names only the files that really went',
+    all.count === 5 && all.bytes === 5 * 24 && all.paths.length === 5 && !all.paths.includes(blocked.orig), 'count=' + all.count + ' paths=' + all.paths.length)
+  const remaining = await listBatches()
+  check('only the blocked file stays in the trash', remaining.length === 1 && remaining[0].id === mixed && remaining[0].count === 1, JSON.stringify(remaining))
+
+  await rm(bp, { recursive: true, force: true })
+  await writeFile(bp, 'y'.repeat(24))
+  const again = await purgeAll()
+  check('a later purgeAll finishes the batch that was left over', again.partial.length === 0 && again.batches === 1 && again.count === 1 && (await listBatches()).length === 0, JSON.stringify(again))
+  check('the plain batches were removed', !(await listBatches()).some((b) => b.id === plainA || b.id === plainB))
+}
+
 await rm(root, { recursive: true, force: true })
 console.log(fails.length ? '\nFAIL\n- ' + fails.join('\n- ') : '\ntrash OK')
 process.exitCode = fails.length ? 1 : 0

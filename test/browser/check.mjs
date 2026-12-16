@@ -245,7 +245,7 @@ try {
     const progText = progDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
     ok(/正在彻底删除/.test(progText), 'a running purge is shown as running')
     ok(/<b[^>]*>4<\/b> \/ <span[^>]*>10/.test(progText), 'the progress strip shows how many of how many')
-    ok(/跳过 1 个/.test(progText), 'files that could not be removed are counted in the strip')
+    ok(/1 个没删掉/.test(progText), 'files that could not be removed are named as not removed, not as skipped')
   } finally {
     progServer.kill()
   }
@@ -882,6 +882,82 @@ try {
   console.log('FAIL ' + e.message)
 } finally {
   server.kill()
+}
+
+// ── a purge that could only remove some files: the toast must say so ─────────
+// Reported against the 1.9.x purge: one locked file made Promise.all reject
+// the whole group, the batch answered 409 as if nothing had happened, and the
+// page turned that into 删除失败 for a batch whose other files were already
+// gone. The replay server answers a partial purge; the page has to name what
+// went, what stayed and why — for one batch and for emptying the whole trash.
+{
+  const partialServers = []
+  const openPartial = async (port, env) => {
+    const srv = spawn(process.execPath, [path.join(here, 'server.mjs')], { env: { ...process.env, PORT: String(port), ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+    partialServers.push(srv)
+    let ready = false
+    srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+    for (let i = 0; i < 80 && !ready; i++) await wait(100)
+    if (!ready) throw new Error('partial replay server did not start on ' + port)
+    return srv
+  }
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    try {
+      // One batch: row button 彻底删除 → dialog 永久删除.
+      await openPartial(PORT + 14, { PURGE_PARTIAL: 'single' })
+      let page = await openPage(`http://127.0.0.1:${PORT + 14}/?mode=trash&stop=3000`)
+      try {
+        const bodyText = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+        let text = ''
+        for (let i = 0; i < 100; i++) { text = await bodyText(); if (text.includes('全部彻底删除')) break; await wait(100) }
+        const opened = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '彻底删除' && !x.closest('[role=dialog]')); if (!b) return 'no batch button'; b.click(); return 'ok' })()")
+        ok(opened === 'ok', 'a trash row offers to purge that batch: ' + opened)
+        let confirmed = 'no confirm'
+        for (let i = 0; i < 40; i++) {
+          confirmed = await page.evaluate("(() => { const d = document.querySelector('[role=dialog]'); const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '永久删除'); if (!b) return 'no confirm'; b.click(); return 'ok' })()")
+          if (confirmed === 'ok') break
+          await wait(100)
+        }
+        ok(confirmed === 'ok', 'the purge dialog can be accepted: ' + confirmed)
+        for (let i = 0; i < 80; i++) { text = await bodyText(); if (text.includes('留在回收站里没删掉')) break; await wait(100) }
+        const line = (text.match(/已彻底删除[^\n]*/) || [''])[0]
+        ok(text.includes('已彻底删除 7 个文件，还有 2 个留在回收站里没删掉（还有程序在用这个文件，关掉它再试）。关掉占用文件的程序后再试一次。'), 'a partly purged batch says how many went, how many stayed and why: ' + line)
+        ok(!text.includes('已彻底删除该批次'), 'a partly purged batch is not announced as fully deleted')
+      } finally {
+        await page.close()
+      }
+
+      // Emptying the whole trash: header 全部彻底删除 → dialog 全部彻底删除.
+      await openPartial(PORT + 15, { PURGE_PARTIAL: 'all' })
+      page = await openPage(`http://127.0.0.1:${PORT + 15}/?mode=trash&stop=3000`)
+      try {
+        const bodyText = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+        let text = ''
+        for (let i = 0; i < 100; i++) { text = await bodyText(); if (text.includes('全部彻底删除')) break; await wait(100) }
+        const opened = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '全部彻底删除'); if (!b) return 'no purge-all button'; b.click(); return 'ok' })()")
+        ok(opened === 'ok', 'the trash header offers to purge everything: ' + opened)
+        let confirmed = 'no confirm'
+        for (let i = 0; i < 40; i++) {
+          confirmed = await page.evaluate("(() => { const d = document.querySelector('[role=dialog]'); const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '全部彻底删除'); if (!b) return 'no confirm'; b.click(); return 'ok' })()")
+          if (confirmed === 'ok') break
+          await wait(100)
+        }
+        ok(confirmed === 'ok', 'the purge-all dialog can be accepted: ' + confirmed)
+        for (let i = 0; i < 80; i++) { text = await bodyText(); if (text.includes('只删掉了一部分')) break; await wait(100) }
+        const line = (text.match(/已彻底删除[^\n]*/) || [''])[0]
+        ok(text.includes('已彻底删除 1 个批次，另有 1 个批次只删掉了一部分（这几个批次还有 2 个文件留在回收站里：还有程序在用这个文件，关掉它再试），1 个批次没删掉（还有程序在用这个文件，关掉它再试）。这次一共删掉了 7 个文件。'), 'emptying the trash reports a partly removed batch apart from whole ones and failures: ' + line)
+      } finally {
+        await page.close()
+      }
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      for (const srv of partialServers) srv.kill()
+    }
+  } else {
+    console.log('SKIP: purge toasts need Node 21+ (WebSocket)')
+  }
 }
 
 // A live page, so a check can click and then read the state that follows. The

@@ -30,6 +30,11 @@ let KEEP_JOB = process.env.KEEP_JOB === '1'
 let lostPolls = 0
 // ?progress=1 keeps a running move visible so the page's strip can be read.
 let PROGRESS = process.env.PROGRESS === '1'
+// Set while a `DISK_STATE=slowMove` delete is in flight, so /progress can
+// report it like the real host does during a disk move.
+let SLOW_MOVE = false
+let SLOW_MOVE_SINCE = 0
+let SLOW_MOVE_DONE = false
 // A purge that could only remove some files: `single` answers a one-batch
 // purge, `all` answers emptying the whole trash.
 const PURGE_PARTIAL = process.env.PURGE_PARTIAL || ''
@@ -328,6 +333,12 @@ const server = http.createServer(async (req, res) => {
   // refused (another tab cleaned them first), `?stale=409` answers with the
   // out-of-date token error. Both are states a second tab really hits.
   if (p === '/plugins/dsh-sweeper/progress') {
+    // A disk move that is still running: the host reports a 'move' report with
+    // the picked count; here one selected file is still on its way.
+    if (SLOW_MOVE) return json(res, 200, { progress: { kind: 'move', total: 1, done: 0, failed: 0, startedAt: SLOW_MOVE_SINCE, finished: false } })
+    // Once it landed, one finished report (like the host keeps until the
+    // page has seen it) tells the page to clear the strip.
+    if (SLOW_MOVE_DONE) return json(res, 200, { progress: { kind: 'move', total: 1, done: 1, failed: 0, startedAt: SLOW_MOVE_SINCE, finished: true } })
     if (!PROGRESS) return json(res, 200, { progress: null })
     return json(res, 200, { progress: { kind: 'purge', total: 10, done: 4, failed: 1, startedAt: Date.now(), finished: false } })
   }
@@ -449,6 +460,18 @@ const server = http.createServer(async (req, res) => {
   if (p === '/plugins/dsh-sweeper/disk/cancel') return json(res, 200, { cancelled: true })
   if (p === '/plugins/dsh-sweeper/disk/delete' && req.method === 'POST') {
     const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
+    // A move the host refuses: the page has to show it as an error (red, with
+    // "moved to trash failed" in front), not as a green notice.
+    if (process.env.DISK_STATE === 'deleteFails') return json(res, 409, { error: 'this disk list is out of date; scan and review again', stale: true })
+    // A move that takes its time: /progress answers with a running 'move'
+    // report while the POST is still in flight.
+    if (process.env.DISK_STATE === 'slowMove') {
+      SLOW_MOVE = true
+      SLOW_MOVE_SINCE = Date.now()
+      await new Promise((r) => setTimeout(r, 2500))
+      SLOW_MOVE = false
+      SLOW_MOVE_DONE = true
+    }
     if (body.token !== 'disk-replay-token') return json(res, 409, { error: 'this disk list is out of date; scan and review again', stale: true })
     if (body.confirmed !== true) return json(res, 400, { error: 'confirmation required' })
     if (process.env.DISK_STATE === 'refuse') {

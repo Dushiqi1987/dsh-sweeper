@@ -156,6 +156,26 @@ ok(/vanished\.push\(key\)/.test(diskDelBody), 'a disk row proved gone is recorde
 ok(/forgetGoneRows\(state, vanished\)/.test(diskDelBody), 'the rows proved gone leave the disk list', diskDelAt)
 ok(/gone: vanished/.test(diskDelBody), 'the answer names the gone keys the page has to remove', diskDelAt)
 
+// Moving files off the disk page used to run with no progress report at all:
+// the strip polled /progress and got whatever finished purge was left there
+// (or nothing), so a move of hundreds of files showed "0 / 0" and then went
+// silent. The route has to open a 'move' report with the number of picked
+// files, hand the tick to quarantine() and close it when the move settles.
+// The host selftest (disk-e2e-progress) drives the real route and reads
+// /progress while it runs; these checks keep the wiring in place.
+const diskQAt = source.findIndex((l) => /await quarantine\(picked, \{ note: 'disk cleanup'/.test(l))
+ok(diskQAt > diskDelAt, 'the disk delete route still moves picked files through quarantine', diskQAt)
+ok(diskQAt > 0 && /onProgress: \(p\) => progress\.tick\(p\)/.test(source[diskQAt] || ''), 'a disk move reports how many files it has moved so far', diskQAt)
+ok(diskQAt > diskDelAt && source.slice(diskDelAt, diskQAt).some((l) => /progress\.begin\('move', picked\.length\)/.test(l)), 'a disk move opens a progress report with the picked count', diskQAt)
+ok(diskQAt > 0 && source.slice(diskQAt, diskQAt + 8).some((l) => /progress\.end\(\)/.test(l)), 'a disk move closes its progress report when it settles', diskQAt)
+
+// A disk move that fails is an error, not a success: the catch used to set
+// tone 'bad', which Toast does not know and draws with its success colour.
+const diskCatchAt = client.findIndex((l) => /setToast\(\{ tone: 'bad', text: humanError\(err\) \}\)/.test(l))
+ok(diskCatchAt < 0, 'no toast asks for a tone the toast does not know', diskCatchAt)
+const diskFailAt = client.findIndex((l) => /setToast\(\{ tone: 'danger', text: '移到回收站失败：' \+ humanError\(err\) \}\)/.test(l))
+ok(diskFailAt > 0, 'a failed disk move is toasted as a failure in red', diskFailAt)
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

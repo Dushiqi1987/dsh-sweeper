@@ -1169,3 +1169,11 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 修复：`encodeDiskState` 保存 `deeper`（有限正数才保留，非数字或负数归一为 0）。
 - 测试（先红后绿）：`test/disk-state.mjs` 的 roundtrip 状态加 `deeper: 7` 并断言回来仍是 7；另加「缺省 / 非数字 → 0」两条。修产品前 `node test/disk-state.mjs` → `AssertionError [ERR_ASSERTION]: roundtrip keeps the number of folders that were too deep to look into`，exit 1；修复后 `disk-state OK (27 checks)`，直接复现 `deeper after roundtrip = 7`。
 - 全量：`scripts/preflight.mjs` OK（10 test + 11 lib）、`node test/messages.mjs` 97/97、`scripts/selfcheck.mjs` `self-check OK`、19 个 `test/*.mjs` 全部 exit 0、`test/browser/check.mjs`（Node 24）通过、exit 0。只改 `lib/disk-state.js`、`test/disk-state.mjs`、README 与本文档。
+
+## journal-only 批次彻底删除时回报真实的文件数、体积和路径（2026-12-18）
+
+- 现象：一次移动到一半崩溃的批次，`manifest.json` 的 `entries` 是 `[]`，全部记录在 `journal.jsonl`。`listBatches()` 通过 `entriesOf()` 读 journal，列表能看到 N 个文件、也能恢复；但 `purge(id)` 只读 `manifest.entries`，照样删掉整个批次目录，返回 `{purged:true,count:0,bytes:0,paths:[]}`。`/purge` 因为 `paths.length === 0` 不调 `noteDiskChanged` / `forgetRestored` / `dropKeys`，于是磁盘页、报告、深度清理里仍然列着这些刚被永久删除、已无法恢复的文件。`/purge {all:true}` 也把这个批次算成成功，却只贡献 0 个文件、0 B。
+- 原因：`lib/trash.js:501-512` 只用 `manifest.entries` 统计 count/bytes/paths；`:523` 的 `listed` 同样来自 `manifest.entries`，journal-only 时为空 → 没有分组进度回调，也不会走 `count > 0` 的收尾上报。
+- 修复：`lib/trash.js` 的 `purge()` 用 `entriesOf(dir, manifest)`（与 `listBatches` / `restore` 同一来源）作为条目表；`count/bytes/paths` 与 `listed` 都基于它；部分删除的分支写回 `manifest.entries = entries.filter(e => !removed.has(e))`，不会把 journal-only 批次剩余的条目漏掉。
+- 测试（先红后绿）：`test/trash.mjs` 新增 journal-only 批次（`manifest.entries = []`，journal 3 行，三个文件 10/11/12 字节）：`listBatches` 看到 3 个 / 33 B；`purge(half, { onProgress })` 修前返回 `{purged:true,count:0,bytes:0,paths:[]}`、seen 为空（3 条断言红，exit 1）；修后 `purged:true,count:3,bytes:33,paths.length === 3`，进度到 3。反向验证：只把 `lib/trash.js` 还原到 HEAD 再跑同一测试又红；恢复修复版后 `trash OK`。
+- 全量：`scripts/preflight.mjs` OK（10 test + 11 lib）、`node test/messages.mjs` 97/97、`scripts/selfcheck.mjs` `self-check OK`、18 个 `test/*.mjs` 全部 exit 0、`test/browser/check.mjs`（Node 24）exit 0。只改 `lib/trash.js`、`test/trash.mjs`、README 与本文档。

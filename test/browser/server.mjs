@@ -186,7 +186,10 @@ const CROWD_ROWS = Array.from({ length: DISK_CROWD }, (_, i) => ({
   size: 4096 + i * 512, mtime: T(20), ageDays: 20, tier: 'safe', ruleTier: 'safe',
   note: '', reason: '', reviewed: false, dir: false, deletable: true,
 }))
-let DISK_REVIEWING = process.env.DISK_REVIEWING === '1'
+let DISK_REVIEWING = process.env.DISK_REVIEWING === '1' || process.env.DISK_STATE === 'upgradedDanger'
+// `DISK_STATE=upgradedDanger`: a review that is still running marks one of the
+// chosen files dangerous after the confirm dialog has already been opened.
+let DISK_UPGRADED = false
 // `DISK_MORE=1`: the first pass stops at the cap, and "look further" brings a
 // second page of files — the state a full Temp folder really produces.
 const MORE_ROWS = [
@@ -454,6 +457,27 @@ const server = http.createServer(async (req, res) => {
         job: { id: 'job-disk', state: 'failed', total: 5, done: 2, changed: 2, failed: 3, ms: 3000, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 }, errors: ['the host llm service is not available'] },
       })
     }
+    if (process.env.DISK_STATE === 'upgradedDanger') {
+      // A review can still be running while the confirm dialog is open. After
+      // ?upgrade=1 it marks one of the chosen rows dangerous: the dialog has
+      // to notice before it asks the host to move anything.
+      if (url.searchParams.get('upgrade') === '1') DISK_UPGRADED = true
+      const view = diskView()
+      if (DISK_UPGRADED) {
+        view.rows = view.rows.map((r) => r.key === 'disk:c:\\users\\me\\downloads\\old-installer.exe'
+          ? { ...r, tier: 'danger', note: '复核发现这个安装包还有用，改判为危险' } : r)
+        view.tiers = {
+          safe: DISK_TIERS.safe,
+          moderate: { count: DISK_TIERS.moderate.count - 1, bytes: DISK_TIERS.moderate.bytes - 214748364 },
+          danger: { count: 2, bytes: 2097152 + 214748364 },
+        }
+      }
+      return json(res, 200, {
+        ...view,
+        review: { state: 'running', ms: 4200, total: 5, reviewed: DISK_UPGRADED ? 4 : 3, changed: 2, failed: 0, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 } },
+        job: { id: 'job-disk', state: 'running', total: 5, done: DISK_UPGRADED ? 4 : 3, changed: 2, failed: 0, ms: 4200, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 }, errors: [] },
+      })
+    }
     if (!DISK_REVIEWING) return json(res, 200, diskView())
     return json(res, 200, {
       ...diskView(),
@@ -519,7 +543,10 @@ const server = http.createServer(async (req, res) => {
         tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
       })
     }
-    if (process.env.DISK_STATE === 'danger') {
+    if (process.env.DISK_STATE === 'upgradedDanger' && Array.isArray(body.keys) && body.keys.includes('disk:c:\\users\\me\\downloads\\old-installer.exe') && body.acknowledge !== true) {
+      return json(res, 400, { error: 'the selection includes files marked dangerous; confirm that explicitly' })
+    }
+    if (process.env.DISK_STATE === 'danger' || process.env.DISK_STATE === 'upgradedDanger') {
       // A dangerous row: the page must refuse to confirm until the box is
       // ticked, then move it like any other file.
       const keys = Array.isArray(body.keys) ? body.keys : []

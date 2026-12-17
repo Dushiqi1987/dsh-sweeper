@@ -900,6 +900,99 @@ try {
         if (refuseServer) refuseServer.kill()
         page.close()
       }
+
+      // A review that is still running can move a selected row from moderate
+      // to dangerous while the confirm dialog is open. The dialog used to keep
+      // the count it took when it opened: confirm stayed enabled, there was no
+      // box to tick, and the host answered 400 "confirm that explicitly" with
+      // no way to do so.
+      let upgradeServer = null
+      let upgradePage = null
+      try {
+        upgradeServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+          env: { ...process.env, PORT: String(PORT + 19), DISK_STATE: 'upgradedDanger' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let upgradeReady = false
+        upgradeServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) upgradeReady = true })
+        for (let i = 0; i < 50 && !upgradeReady; i++) await wait(100)
+        if (!upgradeReady) throw new Error('upgrade replay server did not start')
+        upgradePage = await openPage(`http://127.0.0.1:${PORT + 19}/?mode=disk&stop=6000`)
+        const upgradeText = async () => String(await upgradePage.evaluate('document.body ? document.body.innerText : ""'))
+        for (let i = 0; i < 100; i++) {
+          if ((await upgradeText()).includes('old-installer.exe')) break
+          await wait(100)
+        }
+        const pickedOne = await upgradePage.evaluate(`(() => {
+          const hit = [...document.querySelectorAll('label')].map((l) => ({ l, input: l.querySelector('input[type=checkbox]') })).find((x) => x.input && x.l.textContent.includes('old-installer.exe'))
+          if (!hit) return 'no row checkbox'
+          hit.input.click()
+          return 'ok'
+        })()`)
+        ok(pickedOne === 'ok', 'the old installer row can be selected on its own: ' + pickedOne)
+        await upgradePage.evaluate(`(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        const dialogState = () => upgradePage.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          if (!d) return { open: false }
+          const b = [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          return { open: true, text: d.innerText, disabled: b ? b.disabled : null, hasBox: !!d.querySelector('input[type=checkbox]') }
+        })()`)
+        let openedState = { open: false }
+        for (let i = 0; i < 40; i++) {
+          openedState = await dialogState()
+          if (openedState.open) break
+          await wait(100)
+        }
+        ok(openedState.open === true && openedState.hasBox === false && openedState.disabled === false,
+          'before the review changes anything the dialog has no dangerous box and can be confirmed: ' + JSON.stringify(openedState))
+
+        // The review finishes one more batch while the dialog is still open:
+        // the host now considers old-installer.exe dangerous.
+        await upgradePage.evaluate("fetch('/plugins/dsh-sweeper/disk/status?upgrade=1').then((r) => r.text())")
+        let upgraded = null
+        for (let i = 0; i < 80; i++) {
+          const st = await dialogState()
+          if (st.open && st.hasBox) { upgraded = st; break }
+          await wait(100)
+        }
+        ok(upgraded !== null && upgraded.hasBox === true && upgraded.disabled === true && /项被判为危险/.test(upgraded ? upgraded.text : ''),
+          'a row that turns dangerous while the dialog is open brings up the box and disables confirm: ' + JSON.stringify(upgraded))
+        if (upgraded) {
+          await upgradePage.evaluate(`(() => {
+            const d = document.querySelector('[role=dialog]')
+            const box = d && d.querySelector('input[type=checkbox]')
+            if (box) box.click()
+            return 'ok'
+          })()`)
+          const afterTick = await dialogState()
+          ok(afterTick.disabled === false, 'ticking the box the dialog just showed enables confirm')
+          await upgradePage.evaluate(`(() => {
+            const d = document.querySelector('[role=dialog]')
+            const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          let after = ''
+          for (let i = 0; i < 80; i++) {
+            after = await upgradeText()
+            if (after.includes('已移到回收站')) break
+            await wait(100)
+          }
+          const movedLine2 = (after.match(/已移到回收站[^\n]*/) || [''])[0]
+          ok(/已移到回收站：1 个文件/.test(movedLine2), 'after the dialog caught up, the file moves: ' + movedLine2)
+          ok(!/old-installer\.exe/.test(after), 'and the upgraded row leaves the list')
+        }
+      } catch (e) {
+        fails.push(String(e && e.message ? e.message : e))
+        console.log('FAIL ' + e.message)
+      } finally {
+        if (upgradePage) await upgradePage.close()
+        if (upgradeServer) upgradeServer.kill()
+      }
     } else {
       console.log('SKIP: clicking needs Node 21+ (WebSocket); set NODE to the bundled v24 to run it')
     }

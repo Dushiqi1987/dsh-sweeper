@@ -541,6 +541,19 @@ const server = http.createServer(async (req, res) => {
         tiers: { safe: { count: 0, bytes: 0 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
       })
     }
+    if (process.env.DISK_STATE === 'mixedMove') {
+      // One file gone, one moved, one locked. The notice has to keep naming
+      // the locked file and its own reason next to the one already gone.
+      const goneKey = 'disk:c:\\users\\me\\appdata\\local\\temp\\thumbs.db'
+      return json(res, 200, {
+        moved: ['disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp'],
+        gone: [goneKey],
+        failed: [{ path: 'C:\\Users\\me\\Downloads\\old-installer.exe', reason: 'the file is still open by another program' }],
+        refused: [{ key: goneKey, path: 'C:\\Users\\me\\AppData\\Local\\Temp\\Thumbs.db', reason: 'the file is gone' }],
+        batch: { id: 'mreplay9-abcabc', count: 1, bytes: 73400320 },
+        tiers: { safe: { count: 0, bytes: 0 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger },
+      })
+    }
     return json(res, 200, { moved: ['disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp'], failed: [], refused: [], batch: { id: 'mreplay9-eeeeee', count: 1, bytes: 73400320 }, tiers: { safe: { count: 1, bytes: 512000 }, moderate: DISK_TIERS.moderate, danger: DISK_TIERS.danger } })
   }
 

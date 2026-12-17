@@ -169,6 +169,15 @@ ok(diskQAt > 0 && /onProgress: \(p\) => progress\.tick\(p\)/.test(source[diskQAt
 ok(diskQAt > diskDelAt && source.slice(diskDelAt, diskQAt).some((l) => /progress\.begin\('move', picked\.length\)/.test(l)), 'a disk move opens a progress report with the picked count', diskQAt)
 ok(diskQAt > 0 && source.slice(diskQAt, diskQAt + 8).some((l) => /progress\.end\(\)/.test(l)), 'a disk move closes its progress report when it settles', diskQAt)
 
+// Moving files from the disk page also moves them out of every other list:
+// the same Temp file can be a candidate in the scan report, a model proposal
+// or a deep-clean suggestion. Without forgetting the moved paths here those
+// tabs kept a row whose file was already in the trash, and the next click
+// there could only fail. Only the files that really moved may be forgotten:
+// a refused row is still on disk and must stay listed.
+ok(/forgetPaths\(result\.movedPaths \|\| \[\]\)/.test(diskDelBody), 'a disk move forgets the moved paths from the report and model rows', diskDelAt)
+ok(!/forgetPaths\(picked/.test(diskDelBody), 'a disk move only forgets files that actually moved, not refused ones', diskDelAt)
+
 // A disk move that fails is an error, not a success: the catch used to set
 // tone 'bad', which Toast does not know and draws with its success colour.
 const diskCatchAt = client.findIndex((l) => /setToast\(\{ tone: 'bad', text: humanError\(err\) \}\)/.test(l))

@@ -147,6 +147,23 @@ const check = (name, ok, detail) => {
   const justOver = await scanRoots([exact], { maxEntries: 2 })
   check('one file past the limit still counts as truncated', justOver.rows.length === 2 && justOver.truncated === true)
 
+  // The cap can also land on the last entry of a folder while a subfolder is
+  // still waiting to be walked. The walk then stops on its own condition
+  // instead of the guard inside the loop; the page used to hear "complete"
+  // and hid both the "还有更多" card and the "继续看后面的文件" button while
+  // the subfolder's files were silently missing from the list.
+  const edge = join(root, 'edge')
+  await mkdir(join(edge, 'a_sub'), { recursive: true })
+  await writeFile(join(edge, 'a_sub', 'inside.log'), Buffer.alloc(5000))
+  for (const n of ['b0', 'b1', 'b2']) await writeFile(join(edge, n + '.log'), Buffer.alloc(5000))
+  const edgeOut = await scanRoots([edge], { maxEntries: 3 })
+  check('a cap reached on the folder last entry still says more is waiting in subfolders',
+    edgeOut.rows.length === 3 && edgeOut.rows.every((r) => !r.path.includes('a_sub'))
+    && edgeOut.truncated === true, JSON.stringify({ rows: edgeOut.rows.map((r) => r.path), truncated: edgeOut.truncated }))
+  const edgeMore = await scanRoots([edge], { maxEntries: 3, ignore: edgeOut.rows.map((r) => r.path) })
+  check('looking further reaches the subfolder that was still waiting',
+    edgeMore.rows.length === 1 && edgeMore.rows[0].path.includes('a_sub') && edgeMore.truncated === false)
+
   // "Look further": a second pass skips what the page already showed and fills
   // the cap with new files instead of repeating the same ones for ever.
   const wide = join(root, 'wide')

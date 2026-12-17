@@ -733,6 +733,59 @@ try {
           if (staleServer) staleServer.kill()
         }
 
+        // One gone file and one locked file in the same answer: the failure
+        // sentence must stay, with the locked file's own reason, next to the
+        // note that another file was already gone.
+        let mixedServer = null
+        let mixedPage = null
+        try {
+          mixedServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+            env: { ...process.env, PORT: String(PORT + 13), DISK_STATE: 'mixedMove' },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+          let mixedReady = false
+          mixedServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) mixedReady = true })
+          for (let i = 0; i < 50 && !mixedReady; i++) await wait(100)
+          if (!mixedReady) throw new Error('mixed replay server did not start')
+          mixedPage = await openPage(`http://127.0.0.1:${PORT + 13}/?mode=disk&stop=6000`)
+          const mixedText = async () => String(await mixedPage.evaluate('document.body ? document.body.innerText : ""'))
+          for (let i = 0; i < 100; i++) {
+            if ((await mixedText()).includes('msi9f2')) break
+            await wait(100)
+          }
+          await mixedPage.evaluate(`(() => {
+            const rows = [...document.querySelectorAll('input[type=checkbox]')].filter((b) => !b.getAttribute('aria-label'))
+            for (const r of rows.slice(0, 2)) r.click()
+            return rows.length
+          })()`)
+          await mixedPage.evaluate(`(() => {
+            const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          await mixedPage.evaluate(`(() => {
+            const d = document.querySelector('[role=dialog]')
+            const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+            if (b) b.click()
+            return 'ok'
+          })()`)
+          let mixedAfter = ''
+          for (let i = 0; i < 60; i++) {
+            mixedAfter = await mixedText()
+            if (mixedAfter.includes('已移到回收站')) break
+            await wait(100)
+          }
+          const mixedLine = (mixedAfter.match(/[^\n]*已移到回收站[^\n]*/) || [''])[0]
+          ok(/1 个没移动（还有程序在用这个文件/.test(mixedLine), 'with a gone file and a locked file the locked one is still named: ' + mixedLine)
+          ok(/另有 1 个已经不在了/.test(mixedLine), 'and the file already gone is still named: ' + mixedLine)
+          ok(!/没移动（文件已经不在/.test(mixedLine), 'the locked file is not explained with the gone reason: ' + mixedLine)
+          ok(!mixedAfter.includes('msi9f2'), 'the moved row leaves the list')
+          ok(!/Thumbs\.db/.test(mixedAfter), 'the gone row leaves the list')
+        } finally {
+          if (mixedPage) await mixedPage.close()
+          if (mixedServer) mixedServer.kill()
+        }
+
         // A move can fail after every check passed (a locked file). The toast
         // must count it and name it, otherwise "1 moved" reads as "all moved".
         lockServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {

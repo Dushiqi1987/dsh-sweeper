@@ -183,6 +183,40 @@ check('purging the same batch twice answers missing the second time',
   check('the restored bytes are the original bytes', (await readFile(original, 'utf8')) === 'bytes')
 }
 
+// A batch that died before folding keeps its entries only in the journal.
+// Purging it read manifest.entries (empty), removed the files and answered
+// "0 files / 0 B / no paths" - so the disk page and the report kept offering
+// files that could no longer be restored.
+{
+  const box = join(work, 'journal-purge')
+  await mkdir(box, { recursive: true })
+  const half = 'mtest00-halfpurge'
+  const dir = join(trashRoot(), half)
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'manifest.json'), JSON.stringify({ id: half, createdAt: 3, kind: 'quarantine', note: '', entries: [] }))
+  const originals = []
+  let lines = ''
+  for (let i = 0; i < 3; i++) {
+    const orig = join(box, 'jp-' + i + '.log')
+    await writeFile(orig, 'x'.repeat(10 + i))
+    originals.push(orig)
+    const rel = '000' + (i + 1) + '-jp-' + i + '.log'
+    await writeFile(join(dir, rel), 'x'.repeat(10 + i))
+    lines += JSON.stringify({ key: orig, orig, rel, size: 10 + i, mtime: 1, tier: 'safe', reasons: [], at: 1 }) + '\n'
+  }
+  await writeFile(join(dir, 'journal.jsonl'), lines)
+  const listed = (await listBatches()).find((b) => b.id === half)
+  check('a journal-only batch lists the files only its journal names', !!listed && listed.count === 3 && listed.bytes === 33, JSON.stringify(listed))
+  const seen = []
+  const done = await purge(half, { onProgress: (p) => seen.push(p) })
+  check('purging a batch that never folded counts the files its journal names',
+    done.purged === true && done.count === 3 && done.bytes === 33, JSON.stringify(done))
+  check('a journal-only purge names every path it made unrecoverable',
+    Array.isArray(done.paths) && done.paths.length === 3 && originals.every((p) => done.paths.includes(p)), JSON.stringify(done.paths))
+  check('a journal-only purge reports progress while it deletes', seen.length >= 1 && seen[seen.length - 1].done === 3, JSON.stringify(seen))
+  check('the journal-only batch is really gone after its purge', !(await listBatches()).some((b) => b.id === half))
+}
+
 // A damaged batch is recounted on every /trash poll; without a cap a batch
 // holding tens of thousands of files turns the trash tab into a disk walk.
 {

@@ -36,6 +36,7 @@ try {
     seen: ['disk:a', 'disk:b'],
     warnings: [{ path: 'D:\\\\gone', reason: 'not found' }],
     truncated: true,
+    deeper: 7,
     scannedAt: 1700000000000,
     token: 'tok-1',
     review: { state: 'done', ms: 1234, total: 2, reviewed: 1, changed: 1, failed: 0, usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30, reasoningTokens: 5 } },
@@ -52,6 +53,10 @@ try {
   // scan over instead of continuing where the list left off.
   ok(back.roots.map((r) => r.path).join('|') === state.roots.join('|'), 'after a reload the folders the page sends still match the kept roots')
   ok(back.token === 'tok-1' && back.truncated === true, 'roundtrip keeps token and truncation')
+  // The page warns "还有 N 个文件夹在第五层或更深，这一版没有往下看" while
+  // deeper > 0. Dropping the count on save made that warning disappear after
+  // a reload, so the restored list looked complete when it was not.
+  ok(back.deeper === 7, 'roundtrip keeps the number of folders that were too deep to look into')
   ok(back.review.usage.totalTokens === 30, 'roundtrip keeps token usage')
   ok(back.job === null, 'a running job does not survive the process')
 
@@ -65,6 +70,8 @@ try {
   const mixed = decodeDiskState(JSON.stringify({ rows: [{ path: 'C:\\\\x' }, { key: 'k' }, row(3)], roots: ['C:\\\\a'] }))
   ok(mixed && mixed.rows.length === 1, 'rows missing a path or key are dropped')
   ok(mixed.rows[0].path.endsWith('file-3.tmp'), 'the valid row survives')
+  ok(mixed.deeper === 0, 'a file without a deeper count reads as zero instead of undefined')
+  ok(decodeDiskState(JSON.stringify({ rows: [], roots: [], deeper: 'lots' })).deeper === 0, 'a non-numeric deeper count becomes zero')
 
   // Until the model has written a note, the page explains a row with the rule
   // reason the scanner attached ("temporary or backup file by extension").

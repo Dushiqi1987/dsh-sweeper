@@ -197,6 +197,17 @@ ok(browseBody.some((l) => /setDeepJob\(\(j\) => \(j && j\.state !== 'running' \?
 ok(browseBody.some((l) => /loadDeepPlan\(force, offset\)/.test(l)), 'browseDeepPlan still loads the requested plan page', browseAt)
 ok(client.some((l) => /onPlan: browseDeepPlan/.test(l)), 'the deep panel plan buttons use browseDeepPlan', browseAt)
 
+// A move that only partly succeeds must not forget the files that stayed on
+// disk: a failed item is still a candidate. /delete used to forget every picked
+// path, and /review did the same for items whose quarantine had failed — a
+// locked file vanished from the report while still sitting in the temp folder.
+// Only the paths the quarantine reports as moved may be forgotten.
+ok(/forgetPaths\(result\.movedPaths \|\| \[\]\)/.test(delBody), 'a manual cleanup forgets only the paths that actually moved', delAt)
+ok(!/forgetPaths\(picked/.test(delBody), 'a manual cleanup keeps the files its batch failed to move', delAt)
+ok((revBody.match(/forgetPaths\(result\.movedPaths \|\| \[\]\)/g) || []).length >= 2, 'both review auto-cleanups forget only the paths that actually moved', revAt)
+ok(!/forgetPaths\(plan\.auto/.test(revBody), 'a review item that could not be moved stays in the report', revAt)
+ok(!/forgetPaths\(state\.extra\.sweep/.test(revBody), 'a model proposal that could not be moved stays in the proposals', revAt)
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

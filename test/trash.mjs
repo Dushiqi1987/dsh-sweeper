@@ -58,6 +58,23 @@ check('the per-file reason survives the empty pass', !!(staleOut.failed && stale
 check('the file is still where it was', (await readFile(staleFile, 'utf8')) === payload)
 check('no empty batch is left behind', (await listBatches()).length === batchesBefore)
 
+// Half a batch can fail (one file changed while the batch was in flight). The
+// result must name only the file it actually moved, because the server forgets
+// by movedPaths: naming the failed one would erase a row whose file is still
+// on disk.
+const mixedGood = join(work, 'mixed-good.txt')
+const mixedStale = join(work, 'mixed-stale.txt')
+await writeFile(mixedGood, payload)
+await writeFile(mixedStale, payload)
+const mixed = await quarantine([item(mixedGood, payload.length), item(mixedStale, payload.length + 3)], { note: 'mixed' })
+check('a partly failed batch names only the file it moved', mixed.moved.length === 1 && mixed.moved[0] === keyOf(mixedGood) &&
+  mixed.movedPaths.length === 1 && mixed.movedPaths[0] === mixedGood && mixed.failed.length === 1 && mixed.failed[0].path === mixedStale,
+  JSON.stringify({ moved: mixed.moved, movedPaths: mixed.movedPaths, failed: mixed.failed }))
+check('the failed file is left out of movedPaths so it stays listed', !mixed.movedPaths.includes(mixedStale) && await readFile(mixedStale, 'utf8') === payload)
+// Restore the one moved file so the batches added below are the only ones left.
+const mixedBack = await restore(mixed.batch.id)
+check('the moved half of a partly failed batch restores cleanly', mixedBack.restored === 1 && (await readFile(mixedGood, 'utf8')) === payload, JSON.stringify(mixedBack))
+
 // A crash between moving a file and recording it leaves a batch whose manifest
 // has no entries and no journal line. Restoring it would have to guess, and the
 // code deletes a batch it considers fully restored: that would lose the file.

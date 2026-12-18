@@ -526,6 +526,42 @@ try {
         await wait(400)
         const rescanText = await bodyText()
         ok(/已看过的文件和模型的说明会被清空/.test(rescanText), 'a rescan warns that it clears the list and the paid-for notes')
+        // Editing the folder chips and then clicking "look further" is not the
+        // same list any more: the host would start a fresh scan from the chips.
+        // That has to ask the rescan question rather than silently replace the
+        // rows (and keep the old review bill on files it never read).
+        const editedPage = await openPage(`http://127.0.0.1:${PORT + 9}/?mode=disk&stop=6000`)
+        try {
+          const editedText = async () => String(await editedPage.evaluate('document.body ? document.body.innerText : ""'))
+          let editSeen = ''
+          for (let i = 0; i < 100; i++) {
+            editSeen = await editedText()
+            if (/600 项上限/.test(editSeen)) break
+            await wait(100)
+          }
+          ok(/继续看后面的文件/.test(editSeen), 'a capped page offers to look further before any folder is edited')
+          const removed = await editedPage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => (x.getAttribute('aria-label') || '').startsWith('移除 ')); if (!b) return false; b.click(); return true })()")
+          ok(removed === true, 'a folder chip can be removed before looking further')
+          await wait(300)
+          const clickedAgain = await editedPage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.indexOf('继续看后面的文件') >= 0); if (!b) return false; b.click(); return true })()")
+          ok(clickedAgain === true, 'look further can be clicked after the folder list was edited')
+          await wait(600)
+          const afterEdit = await editedText()
+          ok(/已看过的文件和模型的说明会被清空/.test(afterEdit), 'edited folders plus look further asks the rescan question instead of replacing the list silently')
+          ok(!/next-1\.tmp/.test(afterEdit), 'and the edited folders are not walked until the question is answered')
+          const confirmedEdit = await editedPage.evaluate("(() => { const b = [...document.querySelectorAll('[role=dialog] button')].find((x) => x.textContent.trim() === '重新扫描'); if (!b) return false; b.click(); return true })()")
+          ok(confirmedEdit === true, 'the rescan question can be confirmed')
+          let freshAfter = ''
+          for (let i = 0; i < 80; i++) {
+            freshAfter = await editedText()
+            if (/msi9f2\.tmp/.test(freshAfter) && !/已看过的文件和模型的说明会被清空/.test(freshAfter)) break
+            await wait(100)
+          }
+          ok(/msi9f2\.tmp/.test(freshAfter), 'confirming the fresh scan from edited folders lists the first-pass files again')
+          ok(!/next-1\.tmp/.test(freshAfter), 'and second-page files are not mixed into the fresh list')
+        } finally {
+          editedPage.close()
+        }
       } finally {
         morePage.close()
         moreServer.kill()

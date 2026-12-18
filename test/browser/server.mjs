@@ -56,6 +56,9 @@ const SEEN = { report: 0, start: 0, review: 0, plan: 0 }
 // FAIL_ONCE=start makes an endpoint fail exactly once and then recover, the
 // way a flaky provider does — so a retry button can actually be exercised.
 const FAIL_ONCE = new Set(String(process.env.FAIL_ONCE || '').split(',').filter(Boolean))
+// SLOW_DELETE=1 holds a POST /delete open so the first paint of the progress
+// strip (before any /progress answer) can be read.
+const SLOW_DELETE = process.env.SLOW_DELETE === '1'
 // DEEP_PAGED=1: /deep/plan honours ?offset= and keeps more candidates on the
 // first page. The page has to move to page two when 看下一批 is clicked — a
 // finished pass (KEEP_JOB=1) must not stay glued over the requested page.
@@ -423,6 +426,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { all: true, batches: 2, count: 5, bytes: 11068, paths: [], failed: [], missing: 0, id: 'mreplay1-aaaaaa', purged: true })
   }
   if (p === '/plugins/dsh-sweeper/delete' && req.method === 'POST') {
+    if (SLOW_DELETE) await new Promise((r) => setTimeout(r, 1200))
     if (boom('delete', 500, 'the quarantine rejected every path')) return
     if (STALE === '409') {
       return json(res, 409, { error: 'this list is out of date because the report was refreshed elsewhere; scanning again', stale: true })

@@ -218,6 +218,20 @@ const retryAt = client.findIndex((l) => /label: plan && plan\.sessions\.length \
 ok(retryAt > 0, 'the error card still offers its retry button', retryAt)
 ok(client.slice(retryAt, retryAt + 6).some((l) => /disabled: busy \|\| \(!!plan && plan\.sessions\.length > 0 && !consent\)/.test(l)), 'the error card retry is disabled while consent is withdrawn', retryAt)
 
+// doDelete() used to ask the progress strip for the 'purge' wording, so the
+// first paint of a reversible move to the trash said "正在彻底删除… 0 / 0"
+// until a /progress answer arrived. The move must open the 'move' strip; the
+// permanent-delete callers keep asking for 'purge'.
+const doDeleteAt = client.findIndex((l) => /const doDelete = async \(\) => \{/.test(l))
+ok(doDeleteAt > 0, 'doDelete is still the one entry point for moving report candidates', doDeleteAt)
+const doDeleteHead = client.slice(doDeleteAt, doDeleteAt + 12).join('\n')
+ok(/watchProgress\('move'\)/.test(doDeleteHead), 'moving files to the trash opens the move strip, not the purge strip', doDeleteAt)
+ok(!/watchProgress\('purge'\)/.test(doDeleteHead), 'the move path never asks the strip for the permanent-delete wording', doDeleteAt)
+const doPurgeAllAt = client.findIndex((l) => /const doPurgeAll = async \(\) => \{/.test(l))
+ok(doPurgeAllAt > 0 && /watchProgress\('purge'\)/.test(client.slice(doPurgeAllAt, doPurgeAllAt + 8).join('\n')), 'emptying the trash still opens the purge strip', doPurgeAllAt)
+const doPurgeAt = client.findIndex((l) => /const doPurge = async \(\) => \{/.test(l))
+ok(doPurgeAt > 0 && /watchProgress\('purge'\)/.test(client.slice(doPurgeAt, doPurgeAt + 8).join('\n')), 'destroying one trash batch still opens the purge strip', doPurgeAt)
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

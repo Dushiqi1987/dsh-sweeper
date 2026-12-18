@@ -1483,7 +1483,10 @@ async function openPage(url) {
         let reportText = ''
         for (let i = 0; i < 60; i++) {
           reportText = await text()
-          if (reportText.includes('graph-restore.ts') || reportText.includes('launch-p4b.ps1')) break
+          // Wait for the refreshed report, not for one of its names: the old
+          // report also says graph-restore.ts, and it shows launch-p4b.ps1
+          // for a moment after the tab click until the new state renders.
+          if (reportText.includes('graph-restore.ts') && !reportText.includes('launch-p4b.ps1')) break
           await wait(100)
         }
         ok(reportText.includes('graph-restore.ts'), 'after the refresh the remaining candidate is still listed')
@@ -1541,7 +1544,7 @@ async function openPage(url) {
         let reportText = ''
         for (let i = 0; i < 60; i++) {
           reportText = await text()
-          if (reportText.includes('很干净') || reportText.includes('launch-p4b.ps1')) break
+          if (reportText.includes('很干净')) break
           await wait(100)
         }
         ok(/很干净，没有发现对话垃圾/.test(reportText), 'the refreshed report says there is nothing left to clean')
@@ -1719,6 +1722,74 @@ async function openPage(url) {
     console.log('SKIP: deep consent retry needs Node 21+ (WebSocket)')
   }
 }
+
+// ── moving files to the trash is not a permanent delete ─────────────────────
+// doDelete() asked the progress strip for the 'purge' wording until the first
+// /progress answer: "正在彻底删除… 0 / 0". Moving to the recycle bin is
+// reversible, and the strip must not tell the user those files are being
+// permanently deleted. SLOW_DELETE=1 keeps the POST open so the first paint of
+// the strip can be read.
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(PORT + 26), SLOW_DELETE: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('slow-delete replay server did not start')
+      page = await openPage(`http://127.0.0.1:${PORT + 26}/?mode=tab&tab=report&stop=9000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      let shown = ''
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('一键清理')) break; await wait(100) }
+      const clicked = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.indexOf('一键清理') >= 0); if (!b) return 'no button'; b.click(); return 'ok' })()")
+      ok(clicked === 'ok', 'the report tab offers 一键清理: ' + clicked)
+      let opened = ''
+      for (let i = 0; i < 40; i++) {
+        opened = await page.evaluate("(() => { const d = document.querySelector('[role=dialog]'); return d ? d.innerText : '' })()")
+        if (opened) break
+        await wait(100)
+      }
+      ok(opened.includes('移到回收站'), 'the confirmation names the recycle bin: ' + opened.slice(0, 60))
+      const confirmed = await page.evaluate(`(() => {
+        const d = document.querySelector('[role=dialog]')
+        const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+        if (!b) return 'no confirm'
+        b.click()
+        return 'ok'
+      })()`)
+      ok(confirmed === 'ok', 'the confirmation dialog can be accepted: ' + confirmed)
+      let during = ''
+      for (let i = 0; i < 20; i++) {
+        during = String(await page.evaluate("(() => { const s = document.querySelector('[role=status]'); return s ? s.innerText : '' })()"))
+        if (during) break
+        await wait(20)
+      }
+      ok(/正在移到回收站/.test(during), 'moving to the recycle bin is shown as moving, not as deleting: ' + (during || 'no status'))
+      ok(!/彻底删除/.test(during), 'the strip never says 彻底删除 while a restorable move runs: ' + (during || 'no status'))
+      let toast = ''
+      for (let i = 0; i < 100; i++) {
+        toast = String(await page.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()"))
+        if (toast.includes('已移到回收站') || toast.includes('没有文件被移动')) break
+        await wait(100)
+      }
+      ok(toast.includes('已移到回收站'), 'the move finishes with its own toast: ' + (toast || 'no toast'))
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: move wording needs Node 21+ (WebSocket)')
+  }
+}
+
 
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')

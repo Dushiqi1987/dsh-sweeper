@@ -185,6 +185,18 @@ ok(diskCatchAt < 0, 'no toast asks for a tone the toast does not know', diskCatc
 const diskFailAt = client.findIndex((l) => /setToast\(\{ tone: 'danger', text: '移到回收站失败：' \+ humanError\(err\) \}\)/.test(l))
 ok(diskFailAt > 0, 'a failed disk move is toasted as a failure in red', diskFailAt)
 
+// A finished deep pass used to stay glued on screen while the plan buttons
+// loaded another page behind it: 重新分析 then started on a batch nobody had
+// seen. The panel's plan actions have to go through browseDeepPlan, which
+// drops a finished pass (never a running job) before loading the page.
+const browseAt = client.findIndex((l) => /const browseDeepPlan = useCallback\(/.test(l))
+ok(browseAt > 0, 'plan navigation on the deep tab goes through browseDeepPlan', browseAt)
+const browseEnd = browseAt > 0 ? client.findIndex((l, i) => i > browseAt && /\}, \[loadDeepPlan\]\)/.test(l)) : -1
+const browseBody = browseAt > 0 && browseEnd > browseAt ? client.slice(browseAt, browseEnd + 1) : []
+ok(browseBody.some((l) => /setDeepJob\(\(j\) => \(j && j\.state !== 'running' \? null : j\)\)/.test(l)), 'browsing another plan page drops only a finished pass, never a running job', browseAt)
+ok(browseBody.some((l) => /loadDeepPlan\(force, offset\)/.test(l)), 'browseDeepPlan still loads the requested plan page', browseAt)
+ok(client.some((l) => /onPlan: browseDeepPlan/.test(l)), 'the deep panel plan buttons use browseDeepPlan', browseAt)
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

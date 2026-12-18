@@ -1234,6 +1234,61 @@ try {
   }
 }
 
+// ── a disk scan whose only row is a folder (node_modules, which is listed for
+// context and never offered for deletion). The review card used to show
+// "0 个文件 · 分 1 批 · 预计约 0 tokens", leave 让模型说明 enabled, and on click
+// the host's 409 came back as "还没有扫描过磁盘，先选目录扫描" even though the
+// disk had just been scanned.
+{
+  let srv = null
+  let page = null
+  try {
+    srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+      env: { ...process.env, PORT: String(PORT + 20), DISK_STATE: 'dirsOnly' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let ready = false
+    srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+    for (let i = 0; i < 60 && !ready; i++) await wait(100)
+    if (!ready) throw new Error('dirsOnly replay server did not start')
+    page = await openPage(`http://127.0.0.1:${PORT + 20}/?mode=disk&stop=6000`)
+    let text = ''
+    for (let i = 0; i < 100; i++) {
+      text = String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      if (text.includes('node_modules')) break
+      await wait(100)
+    }
+    const card = await page.evaluate(`(() => {
+      const c = [...document.querySelectorAll('.sw-card')].find((x) => x.innerText.includes('让模型给每个文件写一句说明'))
+      if (!c) return null
+      const b = [...c.querySelectorAll('button')].find((x) => x.textContent.includes('模型说明'))
+      return { text: c.innerText, disabled: b ? b.disabled : null, label: b ? b.textContent : '' }
+    })()`)
+    ok(!!card && card.disabled === true, 'a scan with only a folder row leaves the review button disabled: ' + JSON.stringify(card))
+    ok(!!card && /文件夹/.test(card.text) && !/0 个文件/.test(card.text), 'and the card says there is nothing for the model to describe, not "0 个文件": ' + (card ? card.text : 'no card'))
+    const clicked = await page.evaluate(`(() => {
+      const c = [...document.querySelectorAll('.sw-card')].find((x) => x.innerText.includes('让模型给每个文件写一句说明'))
+      const b = c && [...c.querySelectorAll('button')].find((x) => x.textContent.includes('模型说明'))
+      if (!b) return 'no button'
+      b.click()
+      return 'clicked'
+    })()`)
+    let toast = ''
+    for (let i = 0; i < 12; i++) {
+      toast = String(await page.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()"))
+      if (toast) break
+      await wait(100)
+    }
+    ok(clicked === 'no button' || !/还没有扫描过磁盘/.test(toast || ''), 'clicking the disabled button does not come back as "还没有扫描过磁盘": ' + (toast || 'no toast'))
+  } catch (e) {
+    fails.push(String(e && e.message ? e.message : e))
+    console.log('FAIL ' + e.message)
+  } finally {
+    if (page) await page.close()
+    if (srv) srv.kill()
+  }
+}
+
 // ── restoring a batch from the trash tab: the host puts the files back, so the
 // page has to say so. It used to throw "batches is not defined" after the
 // restore had already succeeded, toast a red failure and leave the batch (and

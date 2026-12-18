@@ -38,6 +38,13 @@ let SLOW_MOVE_DONE = false
 // A purge that could only remove some files: `single` answers a one-batch
 // purge, `all` answers emptying the whole trash.
 const PURGE_PARTIAL = process.env.PURGE_PARTIAL || ''
+// PURGE_REPORT=1: like the host, a successful purge also drops the purged
+// files from /report and takes the batch out of /trash. Without this the mock
+// keeps serving the same report forever, so a page that never re-fetches after
+// a purge looks right here.
+const PURGE_REPORT = process.env.PURGE_REPORT || ''
+const PURGED = new Set()
+const PURGED_BATCHES = new Set()
 const LOST = process.env.LOST || ''
 // An empty page: no folders yet, nothing scanned. "用默认目录" has to work here.
 const EMPTY_ROOTS = process.env.DISK_EMPTY === '1'
@@ -289,7 +296,16 @@ const server = http.createServer(async (req, res) => {
     if (url.searchParams.get('stale')) STALE = url.searchParams.get('stale')
     if (url.searchParams.get('startStale') === '1') START_STALE = true
     if (boom('report', 500, 'scan failed while reading the session logs')) return
-    return json(res, 200, EMPTY ? emptyReport() : REPORT)
+    if (EMPTY) return json(res, 200, emptyReport())
+    if (!PURGED.size) return json(res, 200, REPORT)
+    const items = REPORT.items.filter((it) => !PURGED.has(it.key) && !PURGED.has(it.path))
+    const tiers = { safe: { count: 0, bytes: 0 }, unsure: { count: 0, bytes: 0 } }
+    for (const it of items) {
+      const bucket = it.tier === 'unsure' ? 'unsure' : 'safe'
+      tiers[bucket].count += 1
+      tiers[bucket].bytes += it.size || 0
+    }
+    return json(res, 200, { ...REPORT, items, tiers, stats: { ...REPORT.stats, candidates: items.length } })
   }
   if (p === '/plugins/dsh-sweeper/trash') {
     if (boom('trash', 500, 'the quarantine index could not be read')) return
@@ -301,7 +317,7 @@ const server = http.createServer(async (req, res) => {
       { id: 'mreplay3-cccccc', count: 2, bytes: 4120, createdAt: 1795105003226, note: 'model proposal' },
       { id: 'mreplay4-dddddd', count: 2000, countCapped: true, bytes: 512000, createdAt: 0, note: '', damaged: true },
     )
-    return json(res, 200, { root: REPORT.trashRoot, batches: all.filter((b) => !RESTORED.has(b.id)) })
+    return json(res, 200, { root: REPORT.trashRoot, batches: all.filter((b) => !RESTORED.has(b.id) && !PURGED_BATCHES.has(b.id)) })
   }
   if (p === '/plugins/dsh-sweeper/restore' && req.method === 'POST') {
     const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
@@ -358,6 +374,16 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { progress: { kind: 'purge', total: 10, done: 4, failed: 1, startedAt: Date.now(), finished: false } })
   }
   if (p === '/plugins/dsh-sweeper/purge' && req.method === 'POST') {
+    if (PURGE_REPORT && !PURGE_PARTIAL) {
+      const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
+      if (body.all) {
+        for (const it of REPORT.items) PURGED.add(it.path)
+        for (const id of ['mreplay1-aaaaaa', 'mreplay2-bbbbbb', 'mreplay3-cccccc']) PURGED_BATCHES.add(id)
+      } else if (body.batchId === 'mreplay1-aaaaaa') {
+        for (const it of REPORT.items) if (it.tier !== 'unsure') PURGED.add(it.path)
+        PURGED_BATCHES.add('mreplay1-aaaaaa')
+      }
+    }
     if (PURGE_PARTIAL === 'single') {
       return json(res, 200, {
         id: 'mreplay1-aaaaaa', purged: false, partial: true, missing: false,

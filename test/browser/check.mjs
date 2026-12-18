@@ -1404,6 +1404,155 @@ async function openPage(url) {
   }
 }
 
+// ── emptying the trash leaves the report tab pointing at files that are gone ─
+// The host drops purged paths from the report it publishes, but the page only
+// reloaded the trash list. Going back to 扫描结果 still showed every file of
+// the batch that had just been permanently deleted, so the next click on it
+// could only fail. PURGE_REPORT=1 makes the mock forget purged files the same
+// way the host does, and counts /report requests.
+{
+  const purgeServers = []
+  const startPurgeReplay = async (port, kind) => {
+    const srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+      env: { ...process.env, PORT: String(port), PURGE_REPORT: kind },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    purgeServers.push(srv)
+    let ready = false
+    srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+    for (let i = 0; i < 80 && !ready; i++) await wait(100)
+    if (!ready) throw new Error('purge report replay server did not start on ' + port)
+    return srv
+  }
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    try {
+      // One batch purged: the two safe files go, the unsure one stays.
+      const singlePort = PORT + 22
+      await startPurgeReplay(singlePort, 'single')
+      const single = await openPage(`http://127.0.0.1:${singlePort}/?mode=tab&tab=trash&stop=6000`)
+      try {
+        const text = async () => String(await single.evaluate('document.body ? document.body.innerText : ""'))
+        const log = async () => (await (await fetch(`http://127.0.0.1:${singlePort}/__log`)).json())
+        let shown = ''
+        for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('mreplay1-aaaaaa')) break; await wait(100) }
+        const before = await log()
+        const clickedOne = await single.evaluate(`(() => {
+          const card = [...document.querySelectorAll('.sw-card')].find((c) => c.innerText.includes('mreplay1-aaaaaa'))
+          const b = card && [...card.querySelectorAll('button')].find((x) => x.textContent.trim() === '彻底删除')
+          if (!b) return 'no button'
+          b.click()
+          return 'ok'
+        })()`)
+        ok(clickedOne === 'ok', 'the first trash batch offers 彻底删除: ' + clickedOne)
+        for (let i = 0; i < 30; i++) {
+          if (await single.evaluate("!!document.querySelector('[role=dialog]')")) break
+          await wait(100)
+        }
+        await single.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '永久删除')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        let toast = ''
+        for (let i = 0; i < 80; i++) {
+          toast = String(await single.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()"))
+          if (toast.includes('已彻底删除该批次')) break
+          await wait(100)
+        }
+        ok(toast.includes('已彻底删除该批次，无法恢复。'), 'purging one batch reports it as permanently deleted: ' + (toast || 'no toast'))
+        let after = before
+        for (let i = 0; i < 60; i++) {
+          after = await log()
+          if (after.report > before.report) break
+          await wait(100)
+        }
+        ok(after.report > before.report, 'the page asks the host for a fresh report after purging a batch: /report ' + before.report + ' → ' + after.report)
+        await single.evaluate(`(() => {
+          const b = [...document.querySelectorAll('[role=tab]')].find((x) => x.textContent.includes('扫描结果'))
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        let reportText = ''
+        for (let i = 0; i < 60; i++) {
+          reportText = await text()
+          if (reportText.includes('graph-restore.ts') || reportText.includes('launch-p4b.ps1')) break
+          await wait(100)
+        }
+        ok(reportText.includes('graph-restore.ts'), 'after the refresh the remaining candidate is still listed')
+        ok(!reportText.includes('launch-p4b.ps1') && !reportText.includes('probe.sh'), 'a purged batch no longer shows its files on the report tab: ' + (reportText.match(/launch-p4b\.ps1|probe\.sh/) || ['clean'])[0])
+      } finally {
+        await single.close()
+      }
+
+      // Every batch purged: the report becomes empty and says so.
+      const allPort = PORT + 23
+      await startPurgeReplay(allPort, 'all')
+      const all = await openPage(`http://127.0.0.1:${allPort}/?mode=tab&tab=trash&stop=6000`)
+      try {
+        const text = async () => String(await all.evaluate('document.body ? document.body.innerText : ""'))
+        const log = async () => (await (await fetch(`http://127.0.0.1:${allPort}/__log`)).json())
+        let shown = ''
+        for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('全部彻底删除')) break; await wait(100) }
+        const before = await log()
+        const clickedAll = await all.evaluate(`(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '全部彻底删除')
+          if (!b) return 'no button'
+          b.click()
+          return 'ok'
+        })()`)
+        ok(clickedAll === 'ok', 'the trash tab offers 全部彻底删除: ' + clickedAll)
+        for (let i = 0; i < 30; i++) {
+          if (await all.evaluate("!!document.querySelector('[role=dialog]')")) break
+          await wait(100)
+        }
+        await all.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '全部彻底删除')
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        let toast = ''
+        for (let i = 0; i < 80; i++) {
+          toast = String(await all.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()"))
+          if (toast.includes('已彻底删除')) break
+          await wait(100)
+        }
+        ok(/已彻底删除 2 个批次.*无法恢复/.test(toast), 'emptying the trash reports the batches as permanently deleted: ' + (toast || 'no toast'))
+        let after = before
+        for (let i = 0; i < 60; i++) {
+          after = await log()
+          if (after.report > before.report) break
+          await wait(100)
+        }
+        ok(after.report > before.report, 'the page asks the host for a fresh report after emptying the trash: /report ' + before.report + ' → ' + after.report)
+        await all.evaluate(`(() => {
+          const b = [...document.querySelectorAll('[role=tab]')].find((x) => x.textContent.includes('扫描结果'))
+          if (b) b.click()
+          return 'ok'
+        })()`)
+        let reportText = ''
+        for (let i = 0; i < 60; i++) {
+          reportText = await text()
+          if (reportText.includes('很干净') || reportText.includes('launch-p4b.ps1')) break
+          await wait(100)
+        }
+        ok(/很干净，没有发现对话垃圾/.test(reportText), 'the refreshed report says there is nothing left to clean')
+        ok(!/launch-p4b\.ps1|probe\.sh|graph-restore\.ts/.test(reportText), 'no purged file is still offered on the report tab: ' + (reportText.match(/launch-p4b\.ps1|probe\.sh|graph-restore\.ts/) || ['clean'])[0])
+      } finally {
+        await all.close()
+      }
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      for (const srv of purgeServers) srv.kill()
+    }
+  } else {
+    console.log('SKIP: purged-report refresh needs Node 21+ (WebSocket)')
+  }
+}
+
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')
   process.exit(1)

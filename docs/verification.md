@@ -1186,3 +1186,12 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 测试（先红后绿）：`test/browser/server.mjs` 新增 `DISK_STATE=upgradedDanger`：初始复核 running（页面轮询 `/disk/status`），`?upgrade=1` 后把 `old-installer.exe` 行从 moderate 改为 danger 并重算三档计数，`/disk/delete` 对该 key 在 `acknowledge !== true` 时回 400 同文案。`test/browser/check.mjs` 新增 CDP 流程（端口 PORT+19）：选该行 → 点「移到回收站」→ 断言弹窗无危险提示、confirm 可用 → fetch `?upgrade=1` → 等轮询后断言弹窗出现「项被判为危险」+ 勾选框 + confirm disabled → 勾选 → confirm 可用 → 点击 → toast「已移到回收站：1 个文件」且行消失。先对旧 `lib/client.js` 跑（新断言处 `FAIL a row that turns dangerous while the dialog is open brings up the box and disables confirm: null`，exit 1），恢复修复后 `test/browser/check.mjs`（Node 24）exit 0、138 条 PASS。
 - 反向验证：把 `lib/client.js` 还原到 HEAD（其余测试文件保留）再跑，上述关键断言 FAIL、exit 1；恢复后 138 条 PASS、exit 0。
 - 全量：`scripts/preflight.mjs` OK（10 test + 11 lib）、`node test/messages.mjs` 97/97、`scripts/selfcheck.mjs` self-check OK、19 个 `test/*.mjs` 全部 exit 0、`test/browser/check.mjs`（Node 24）exit 0。只改 `lib/client.js`、`test/browser/server.mjs`、`test/browser/check.mjs`、README 与本文档。
+
+
+## 改过目录后再点「继续看后面的文件」，先问一句再重新扫描（2026-12-18）
+
+- 现象：扫描因 600 项上限停下后，用户改过目录列表（比如移除一个目录 chip）再点「继续看后面的文件（跳过已看过的）」：宿主按「同一批目录」判断不成立（`lib/index.js:1095` 把请求 roots 与 `state.disk.roots` 比较），直接做了一次全新扫描——旧行整批被换掉、`review` 变 null、`token` 换新；但页面仍按「继续看」分支合并（`lib/client.js` `scanDisk` 的 `more && prev && prev.review`），把之前那次的复核摘要（花了多少 token）贴在了一份它从没读过的新列表上，而且没有出现「重新扫描会丢掉这一批？」的确认。
+- 修复：`lib/client.js` 的 `scanDisk` 在拿到目录列表后先比对它与 `disk.roots`（按序 `join('|')`，兼容 `{ path }` 对象和字符串）：当 `more === true` 但目录不一致时，改走 `askDiskScan(list)` → 弹「重新扫描会丢掉这一批？」→ 确认后走普通重新扫描（宿主 more 不成立 → 全新扫描）。未改目录的「继续看」完全照旧。
+- 测试（先红后绿）：`test/browser/server.mjs` 的 `DISK_MORE=1` 分支现在只在请求的 `roots` 与当前 `diskView().roots` 一致时才返回第二页 `MORE_ROWS`，否则按宿主行为返回全新 `diskView()`（7 行）。`test/browser/check.mjs` 在 DISK_MORE 块新增 CDP 流程（同一 PORT+9 服务器另开一页）：等「600 项上限」→ 点第一个目录 chip 的移除按钮（`aria-label` 以「移除 」开头）→ 点「继续看后面的文件」→ 断言出现「已看过的文件和模型的说明会被清空」确认框且页面没有 next-1.tmp（没有未经确认就走新目录）→ 点确认「重新扫描」→ 断言列表回到第一页的 msi9f2.tmp 且没有 next-1.tmp（第二页不与新列表混在一起）。
+- 反向验证：只把 `lib/client.js` 还原到 HEAD（保留新 mock/check）再跑，`FAIL edited folders plus look further asks the rescan question instead of replacing the list silently` 与 `FAIL the rescan question can be confirmed`（144 PASS / exit 1）；恢复修复版后 146 PASS、exit 0。
+- 全量：`scripts/preflight.mjs` OK（10 test + 11 lib）、`node test/messages.mjs` 97/97、`scripts/selfcheck.mjs` `self-check OK`、19 个 `test/*.mjs` 全部 exit 0、`test/browser/check.mjs`（Node 24）146 PASS exit 0。只改 `lib/client.js`、`test/browser/server.mjs`、`test/browser/check.mjs`、README 与本文档。

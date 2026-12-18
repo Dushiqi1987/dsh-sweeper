@@ -427,7 +427,12 @@ const server = http.createServer(async (req, res) => {
     DISK_REVIEWING = false
     if (process.env.DISK_MORE === '1') {
       const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
-      if (body && body.more === true) {
+      // "Look further" only means the same folders. Edited chips make the
+      // host start a fresh scan, so a more request for another roots list
+      // must come back as a fresh list rather than the second page.
+      const shownRoots = diskView().roots.map((r) => r.path).join('|')
+      const sentRoots = (Array.isArray(body.roots) ? body.roots : []).map(String).join('|')
+      if (body && body.more === true && sentRoots === shownRoots) {
         return json(res, 200, {
           ...diskView(), rows: MORE_ROWS,
           // The host forgets the review summary when it rebuilds the list; the

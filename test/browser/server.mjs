@@ -453,6 +453,15 @@ const server = http.createServer(async (req, res) => {
     if (FRESH) {
       return json(res, 200, { ...diskView(), rows: [], scannedAt: null, tiers: { safe: { count: 0, bytes: 0 }, moderate: { count: 0, bytes: 0 }, danger: { count: 0, bytes: 0 } }, warnings: [] })
     }
+    // A scan whose only row is a folder (node_modules is listed for context,
+    // never offered for deletion). There is no file for the model to describe.
+    if (process.env.DISK_STATE === 'dirsOnly') {
+      return json(res, 200, {
+        ...diskView(), rows: [DISK_ROWS[5]],
+        tiers: { safe: { count: 0, bytes: 0 }, moderate: { count: 0, bytes: 0 }, danger: { count: 0, bytes: 0 } },
+        truncated: false, deeper: 0, seen: 0, review: null, job: null,
+      })
+    }
     // A review that failed on the host is a user-facing state: the page has to
     // name the reason, the same way a failed scan does.
     if (process.env.DISK_STATE === 'reviewFailed') {
@@ -492,6 +501,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/plugins/dsh-sweeper/disk/review' && req.method === 'POST') {
     SEEN.review += 1
+    if (process.env.DISK_STATE === 'dirsOnly') return json(res, 409, { error: 'nothing scanned yet' })
     if (DISK_REVIEWING) return json(res, 409, { error: 'a disk review is already running' })
     const mode = url.searchParams.get('reviewState') || (process.env.DISK_STATE || '')
     if (mode === 'failed') return json(res, 502, { error: 'model call failed: provider returned 502' })

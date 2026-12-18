@@ -208,6 +208,16 @@ ok((revBody.match(/forgetPaths\(result\.movedPaths \|\| \[\]\)/g) || []).length 
 ok(!/forgetPaths\(plan\.auto/.test(revBody), 'a review item that could not be moved stays in the report', revAt)
 ok(!/forgetPaths\(state\.extra\.sweep/.test(revBody), 'a model proposal that could not be moved stays in the proposals', revAt)
 
+// The error card retry button sends summaries to the model again, so it must
+// obey the same consent checkbox as 开始分析. Un-ticking it has to disable the
+// retry, and startDeep must refuse without consent even if a click slips through.
+const startDeepAt = client.findIndex((l) => /const startDeep = async \(\) => \{/.test(l))
+ok(startDeepAt > 0, 'startDeep is still the one entry point for starting a deep pass', startDeepAt)
+ok(client.slice(startDeepAt, startDeepAt + 4).some((l) => /if \(!deepConsent\) return/.test(l)), 'startDeep refuses to send summaries once consent is withdrawn', startDeepAt)
+const retryAt = client.findIndex((l) => /label: plan && plan\.sessions\.length \? '重试分析' : '重新估算'/.test(l))
+ok(retryAt > 0, 'the error card still offers its retry button', retryAt)
+ok(client.slice(retryAt, retryAt + 6).some((l) => /disabled: busy \|\| \(!!plan && plan\.sessions\.length > 0 && !consent\)/.test(l)), 'the error card retry is disabled while consent is withdrawn', retryAt)
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

@@ -53,6 +53,9 @@ const root = path.resolve(here, '..')             // test/
 const repo = path.resolve(here, '..', '..')       // package root
 
 const SEEN = { report: 0, start: 0, review: 0, plan: 0 }
+// FAIL_ONCE=start makes an endpoint fail exactly once and then recover, the
+// way a flaky provider does — so a retry button can actually be exercised.
+const FAIL_ONCE = new Set(String(process.env.FAIL_ONCE || '').split(',').filter(Boolean))
 // DEEP_PAGED=1: /deep/plan honours ?offset= and keeps more candidates on the
 // first page. The page has to move to page two when 看下一批 is clicked — a
 // finished pass (KEEP_JOB=1) must not stay glued over the requested page.
@@ -247,7 +250,8 @@ const server = http.createServer(async (req, res) => {
   // misbehave so the error cards and retry affordances can be inspected.
   const FAIL = new Set(String(process.env.FAIL || '').split(',').filter(Boolean))
   const boom = (name, status, message) => {
-    if (!FAIL.has(name)) return false
+    if (!FAIL.has(name) && !FAIL_ONCE.has(name)) return false
+    FAIL_ONCE.delete(name)
     if (name === 'report') json(res, status, { error: message, token: null })
     else json(res, status, { error: message })
     return true

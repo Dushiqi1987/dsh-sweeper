@@ -1310,8 +1310,15 @@ try {
       const restorePage = await openPage(`http://127.0.0.1:${PORT + 18}/?mode=tab&tab=trash&stop=12000`)
       try {
         const bodyText = async () => String(await restorePage.evaluate('document.body ? document.body.innerText : ""'))
-        let text = ''
-        for (let i = 0; i < 100; i++) { text = await bodyText(); if (text.includes('磁盘清理') && text.includes('恢复')) break; await wait(100) }
+        // Wait for the disk batch's own 恢复 button, not for the word 恢复
+        // anywhere: the report tab's footer already says 「随时可以整批恢复」
+        // while the tab click is still being handled, and this used to click
+        // too early and flake with "no restore button".
+        for (let i = 0; i < 100; i++) {
+          const ready = await restorePage.evaluate("(() => { const c = [...document.querySelectorAll('.sw-card')].find((x) => x.innerText.includes('磁盘清理')); return !!(c && [...c.querySelectorAll('button')].find((x) => x.textContent.trim() === '恢复')) })()")
+          if (ready) break
+          await wait(100)
+        }
         const clicked = await restorePage.evaluate("(() => { const card = [...document.querySelectorAll('.sw-card')].find((c) => c.innerText.includes('磁盘清理')); const b = card && [...card.querySelectorAll('button')].find((x) => x.textContent.trim() === '恢复'); if (!b) return 'no restore button'; b.click(); return 'ok' })()")
         let toast = ''
         let after = ''
@@ -1550,6 +1557,91 @@ async function openPage(url) {
     }
   } else {
     console.log('SKIP: purged-report refresh needs Node 21+ (WebSocket)')
+  }
+}
+
+// ── a finished pass must not swallow the plan buttons ───────────────────────
+// With a done job on screen, 看下一批 / 回到最前面 / 重新估算 still rendered,
+// loaded another plan page behind the job rows, and 重新分析 then started on
+// that silently-loaded page. Each of these buttons has to show its page.
+{
+  const pagedServers = []
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    try {
+      const pagedPort = PORT + 24
+      const srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(pagedPort), KEEP_JOB: '1', DEEP_PAGED: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      pagedServers.push(srv)
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('paged deep replay server did not start on ' + pagedPort)
+      const at = async (page, expr) => String(await page.evaluate(expr))
+      const bodyText = (page) => at(page, 'document.body ? document.body.innerText : ""')
+      const log = async () => (await (await fetch(`http://127.0.0.1:${pagedPort}/__log`)).json())
+
+      const page = await openPage(`http://127.0.0.1:${pagedPort}/?mode=tab&tab=deep&keepJob=1&stop=6000`)
+      try {
+        let shown = ''
+        for (let i = 0; i < 100; i++) { shown = await bodyText(page); if (shown.includes('本次分析') && shown.includes('P4b mock launch')) break; await wait(100) }
+        ok(shown.includes('本次分析') && shown.includes('P4b mock launch'), 'the kept finished pass is on screen first')
+        const before = await log()
+        const clicked = await at(page, `(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '看下一批' && !x.disabled)
+          if (!b) return 'no button'
+          b.click(); return 'ok'
+        })()`)
+        ok(clicked === 'ok', 'the finished pass still offers 看下一批: ' + clicked)
+        let next = ''
+        for (let i = 0; i < 80; i++) { next = await bodyText(page); if (next.includes('Second page artwork')) break; await wait(100) }
+        ok(next.includes('Second page artwork'), '看下一批 shows the candidates on the next page')
+        ok(!next.includes('本次分析') && !next.includes('P4b mock launch'), '看下一批 takes the finished pass off screen instead of hiding the new page behind it')
+        ok((await log()).plan > before.plan, 'the page asked the host for the next plan page')
+        ok(next.includes('待分析对话') && next.includes('开始分析') && !next.includes('重新分析'), 'the next page reads as an unanalysed batch ready to start')
+        const back = await at(page, `(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '回到最前面' && !x.disabled)
+          if (!b) return 'no back button'
+          b.click(); return 'ok'
+        })()`)
+        ok(back === 'ok', 'the second page offers 回到最前面: ' + back)
+        let first = ''
+        for (let i = 0; i < 80; i++) { first = await bodyText(page); if (first.includes('v02a UI smoke') && !first.includes('Second page artwork')) break; await wait(100) }
+        ok(first.includes('待分析对话') && first.includes('v02a UI smoke') && !first.includes('本次分析'), '回到最前面 shows the first page of candidates, not the old pass')
+      } finally {
+        await page.close()
+      }
+
+      // Opening the tab again brings the host's finished pass back; 重新估算 is
+      // still a plan action and has to surface the refreshed preview it loads.
+      const again = await openPage(`http://127.0.0.1:${pagedPort}/?mode=tab&tab=deep&keepJob=1&stop=6000`)
+      try {
+        let shown = ''
+        for (let i = 0; i < 100; i++) { shown = await bodyText(again); if (shown.includes('本次分析') && shown.includes('P4b mock launch')) break; await wait(100) }
+        ok(shown.includes('本次分析'), 'reopening the tab adopts the kept pass again')
+        const before = await log()
+        const clicked = await at(again, `(() => {
+          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '重新估算' && !x.disabled)
+          if (!b) return 'no button'
+          b.click(); return 'ok'
+        })()`)
+        ok(clicked === 'ok', 'a finished pass offers 重新估算: ' + clicked)
+        let fresh = ''
+        for (let i = 0; i < 80; i++) { fresh = await bodyText(again); if (fresh.includes('待分析对话') && !fresh.includes('本次分析')) break; await wait(100) }
+        ok((await log()).plan > before.plan, '重新估算 asks the host for a fresh plan')
+        ok(fresh.includes('待分析对话') && fresh.includes('v02a UI smoke') && !fresh.includes('本次分析') && !fresh.includes('重新分析'), '重新估算 shows the refreshed preview instead of keeping the old results over it')
+      } finally {
+        await again.close()
+      }
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      for (const s of pagedServers) s.kill()
+    }
+  } else {
+    console.log('SKIP: finished-pass plan navigation needs Node 21+ (WebSocket)')
   }
 }
 

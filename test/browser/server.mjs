@@ -52,7 +52,11 @@ const DEFAULT_ROOTS = [{ path: 'C:\\Users\\me\\AppData\\Local\\Temp' }, { path: 
 const root = path.resolve(here, '..')             // test/
 const repo = path.resolve(here, '..', '..')       // package root
 
-const SEEN = { report: 0, start: 0, review: 0 }
+const SEEN = { report: 0, start: 0, review: 0, plan: 0 }
+// DEEP_PAGED=1: /deep/plan honours ?offset= and keeps more candidates on the
+// first page. The page has to move to page two when 看下一批 is clicked — a
+// finished pass (KEEP_JOB=1) must not stay glued over the requested page.
+const DEEP_PAGED = process.env.DEEP_PAGED === '1'
 // Batches restored through POST /restore leave /trash, as they do on the host.
 const RESTORED = new Set()
 // DISK_BATCH=1 adds a batch from the disk tab, whose restore has to mention
@@ -329,6 +333,20 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/plugins/dsh-sweeper/deep/plan') {
     if (boom('deep', 503, 'the model provider is not reachable right now')) return
+    if (DEEP_PAGED) {
+      SEEN.plan += 1
+      const at = Math.max(0, Math.floor(Number(url.searchParams.get('offset')) || 0))
+      if (at > 0) {
+        return json(res, 200, {
+          sessions: [{
+            id: 'session-paged-2', title: 'Second page artwork', cwd: 'D:\\OpenFuture\\art', ageDays: 17,
+            toolCalls: 44, candidates: 4, hidden: 2, estTokens: 820,
+          }],
+          before: at, skipped: 2, week: 7, concurrency: 4, totalEstTokens: 820, more: 0,
+        })
+      }
+      return json(res, 200, { sessions: SESSIONS, skipped: 2, more: 6, week: 7, concurrency: 4, totalEstTokens: 2814 })
+    }
     if (EMPTY) return json(res, 200, { sessions: [], skipped: 0, week: 7, concurrency: 4, totalEstTokens: 0 })
     const sessions = REAL ? realSessions : SESSIONS
     const totalEstTokens = sessions.reduce((n, s) => n + (s.estTokens || 0), 0)

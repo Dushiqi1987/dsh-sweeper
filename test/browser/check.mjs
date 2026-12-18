@@ -1645,6 +1645,81 @@ async function openPage(url) {
   }
 }
 
+
+// ── the error card's retry button must also respect the consent checkbox ──
+// A failed /deep/start shows an error card with 重试分析. That button used to
+// stay enabled after the user un-ticked 同意把摘要发给模型, so retrying sent the
+// summary to the model without the consent they had just withdrawn.
+{
+  const consentServers = []
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    try {
+      const consentPort = PORT + 25
+      const srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(consentPort), FAIL_ONCE: 'start' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      consentServers.push(srv)
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('deep consent replay server did not start on ' + consentPort)
+
+      const page = await openPage(`http://127.0.0.1:${consentPort}/?mode=tab&tab=deep&stop=15000`)
+      const at = async (expr) => page.evaluate(expr)
+      const text = () => at('document.body ? document.body.innerText : ""')
+      const log = async () => (await (await fetch(`http://127.0.0.1:${consentPort}/__log`)).json())
+      const BOX = 'input[type=checkbox][aria-label="同意把摘要发给模型"]'
+      const clickEl = (sel) => `(() => { const b = ${sel}; if (!b) return 'missing'; b.click(); return 'ok' })()`
+      const btnState = (label) => `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}); return b ? (b.disabled ? 'disabled' : 'enabled') : 'missing' })()`
+      try {
+        let shown = ''
+        for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('同意把摘要发给模型') && shown.includes('开始分析')) break; await wait(100) }
+        ok(shown.includes('开始分析') && await at(`!!document.querySelector('${BOX}')`), 'the deep tab shows the plan and its consent checkbox first')
+
+        ok(await at(btnState('开始分析')) === 'disabled', '开始分析 starts out disabled until consent is given')
+        ok(await at(clickEl(`document.querySelector('${BOX}')`)) === 'ok', 'the consent checkbox can be ticked')
+        let state = ''
+        for (let i = 0; i < 40; i++) { state = await at(btnState('开始分析')); if (state === 'enabled') break; await wait(100) }
+        ok(state === 'enabled', 'ticking consent enables 开始分析')
+        await at(clickEl(`[...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '开始分析')`))
+
+        let retry = ''
+        for (let i = 0; i < 80; i++) { retry = await at(btnState('重试分析')); if (retry !== 'missing') break; await wait(100) }
+        const failedText = await text()
+        ok(retry !== 'missing' && failedText.includes('模型服务返回 502'), 'a failed start shows its error card with 重试分析: ' + (retry === 'missing' ? 'no retry button' : failedText.slice(0, 140)))
+        ok((await log()).start === 0, 'the failed start never counted as a run')
+
+        ok(await at(clickEl(`document.querySelector('${BOX}')`)) === 'ok', 'the consent box can be un-ticked again')
+        await wait(200)
+        const off = await at(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '重试分析'); const c = document.querySelector('${BOX}'); return { consent: !!(c && c.checked), retry: b ? (b.disabled ? 'disabled' : 'enabled') : 'missing' } })()`)
+        ok(off.consent === false && off.retry === 'disabled', 'un-ticking consent disables 重试分析 on the error card: ' + JSON.stringify(off))
+
+        ok(await at(clickEl(`document.querySelector('${BOX}')`)) === 'ok', 'consent can be given again')
+        for (let i = 0; i < 40; i++) { state = await at(btnState('重试分析')); if (state === 'enabled') break; await wait(100) }
+        ok(state === 'enabled', 'ticking consent again lets the user retry')
+        const before = await log()
+        await at(clickEl(`[...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '重试分析')`))
+        let after = before
+        for (let i = 0; i < 80; i++) { after = await log(); if (after.start > before.start) break; await wait(100) }
+        ok(after.start === before.start + 1, 'the retry starts the deep pass: start ' + before.start + ' → ' + after.start)
+        let settled = ''
+        for (let i = 0; i < 100; i++) { settled = await text(); if (settled.includes('本次分析') || settled.includes('分析中')) break; await wait(100) }
+        ok(!settled.includes('重试分析') && settled.includes('本次分析'), 'after a successful retry the error card is replaced by the pass: ' + (settled.includes('本次分析') ? 'pass shown' : settled.slice(0, 120)))
+      } finally {
+        await page.close()
+      }
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      for (const s of consentServers) s.kill()
+    }
+  } else {
+    console.log('SKIP: deep consent retry needs Node 21+ (WebSocket)')
+  }
+}
+
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')
   process.exit(1)

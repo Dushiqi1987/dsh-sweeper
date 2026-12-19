@@ -45,6 +45,11 @@ const PURGE_PARTIAL = process.env.PURGE_PARTIAL || ''
 const PURGE_REPORT = process.env.PURGE_REPORT || ''
 const PURGED = new Set()
 const PURGED_BATCHES = new Set()
+// ASK_KEEP=1: the review asks about two uncertain files and answering 清理 on
+// one moves just that file out of the report. The rest of the verdicts (the
+// other question, the moved stats) were never stored by the host: they exist
+// only in the page, so the refresh after the move must not drop them.
+const ASK_KEEP = process.env.ASK_KEEP === '1'
 const LOST = process.env.LOST || ''
 // An empty page: no folders yet, nothing scanned. "用默认目录" has to work here.
 const EMPTY_ROOTS = process.env.DISK_EMPTY === '1'
@@ -77,6 +82,19 @@ const STATIC = {
 }
 
 import { ITEM, REPORT, SESSIONS, SWEEP } from './fixtures.mjs'
+// A second uncertain candidate, only present in the ASK_KEEP walkthrough: one
+// question is answered, the other one has to stay on screen afterwards.
+const ASK_EXTRA = ITEM('D:\\OpenFuture\\.scratch\\late-cache.json', 640, 8, { tier: 'unsure', reason: '临时文件，但之后被工具读取过一次' })
+const askItems = () => (ASK_KEEP ? REPORT.items.concat([ASK_EXTRA]) : REPORT.items)
+const askTiers = (items) => {
+  const tiers = { safe: { count: 0, bytes: 0 }, unsure: { count: 0, bytes: 0 } }
+  for (const it of items) {
+    const bucket = it.tier === 'unsure' ? 'unsure' : 'safe'
+    tiers[bucket].count += 1
+    tiers[bucket].bytes += it.size || 0
+  }
+  return tiers
+}
 
 // ── optional: replay the last capture written by the in-host selftest ──────
 let REAL = null
@@ -308,14 +326,9 @@ const server = http.createServer(async (req, res) => {
     if (url.searchParams.get('startStale') === '1') START_STALE = true
     if (boom('report', 500, 'scan failed while reading the session logs')) return
     if (EMPTY) return json(res, 200, emptyReport())
-    if (!PURGED.size) return json(res, 200, REPORT)
-    const items = REPORT.items.filter((it) => !PURGED.has(it.key) && !PURGED.has(it.path))
-    const tiers = { safe: { count: 0, bytes: 0 }, unsure: { count: 0, bytes: 0 } }
-    for (const it of items) {
-      const bucket = it.tier === 'unsure' ? 'unsure' : 'safe'
-      tiers[bucket].count += 1
-      tiers[bucket].bytes += it.size || 0
-    }
+    if (!PURGED.size && !ASK_KEEP) return json(res, 200, REPORT)
+    const items = askItems().filter((it) => !PURGED.has(it.key) && !PURGED.has(it.path))
+    const tiers = askTiers(items)
     return json(res, 200, { ...REPORT, items, tiers, stats: { ...REPORT.stats, candidates: items.length } })
   }
   if (p === '/plugins/dsh-sweeper/trash') {
@@ -428,6 +441,28 @@ const server = http.createServer(async (req, res) => {
   if (p === '/plugins/dsh-sweeper/delete' && req.method === 'POST') {
     if (SLOW_DELETE) await new Promise((r) => setTimeout(r, 1200))
     if (boom('delete', 500, 'the quarantine rejected every path')) return
+    if (ASK_KEEP) {
+      const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
+      const keys = Array.isArray(body.keys) ? body.keys : []
+      const live = askItems()
+      const byKey = new Map(live.map((it) => [it.key, it]))
+      const moved = keys.filter((k) => byKey.has(k))
+      for (const k of moved) PURGED.add(k)
+      const bytes = moved.reduce((n, k) => n + (byKey.get(k).size || 0), 0)
+      const rest = live.filter((it) => !PURGED.has(it.key))
+      if (!moved.length) {
+        return json(res, 200, {
+          batch: null, moved: [], movedBytes: 0, failed: [],
+          refused: keys.map((key) => ({ key, reason: 'gone' })),
+          tiers: askTiers(rest), items: rest.length,
+        })
+      }
+      return json(res, 200, {
+        batch: { id: 'mreplay6-ffffff', count: moved.length, bytes },
+        moved, movedBytes: bytes, failed: [], refused: [],
+        tiers: askTiers(rest), items: rest.length,
+      })
+    }
     if (STALE === '409') {
       return json(res, 409, { error: 'this list is out of date because the report was refreshed elsewhere; scanning again', stale: true })
     }
@@ -447,6 +482,19 @@ const server = http.createServer(async (req, res) => {
     if (REVIEW_STALE) { REVIEW_STALE = false; return json(res, 409, { error: 'the report changed while the model was reading it; nothing was moved', stale: true }) }
     console.log('review hit', new Date().toISOString(), JSON.stringify(req.headers).slice(0,120))
     if (process.env.REAL && REAL_REVIEW) return json(res, 200, REAL_REVIEW)
+    if (ASK_KEEP) {
+      const items = askItems()
+      return json(res, 200, {
+        model: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }, ms: 9600,
+        reviewed: items.length, skipped: 0, attempts: 1, tiers: askTiers(items),
+        usage: { inputTokens: 8000, outputTokens: 2700, totalTokens: 10700 },
+        auto: [],
+        asks: items.filter((i) => i.tier === 'unsure').map((i) => ({ key: i.key, path: i.path, tier: i.tier, size: i.size, question: 'harness: still needed?' })),
+        kept: [], unknown: [], failed: [], moved: [], movedBytes: 0,
+        extra: { sweep: [], optional: [], rejected: [], hints: 0, moved: [], movedBytes: 0 },
+        scannedAt: REPORT.scannedAt,
+      })
+    }
     return json(res, 200, {
       model: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }, ms: 9600,
       reviewed: REPORT.items.length, skipped: 12, attempts: 2, hintsTotal: 96, hintsSkipped: 16, hintsCapped: true, note: 'harness', tiers: REPORT.tiers,

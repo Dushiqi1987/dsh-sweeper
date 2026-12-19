@@ -232,6 +232,20 @@ ok(doPurgeAllAt > 0 && /watchProgress\('purge'\)/.test(client.slice(doPurgeAllAt
 const doPurgeAt = client.findIndex((l) => /const doPurge = async \(\) => \{/.test(l))
 ok(doPurgeAt > 0 && /watchProgress\('purge'\)/.test(client.slice(doPurgeAt, doPurgeAt + 8).join('\n')), 'destroying one trash batch still opens the purge strip', doPurgeAt)
 
+// Answering one model question moves a single file and refreshes the report.
+// The host stores no model verdicts: the remaining questions and the moved
+// stats live only in the page, so that refresh must keep them. answerAsk used
+// to call load(false) and clear the whole review, and it recorded the answered
+// key's moved count without adding its size to the moved bytes.
+const answerAskAt = client.findIndex((l) => /const answerAsk = async \(key, clean\) => \{/.test(l))
+const answerAskEnd = answerAskAt > 0 ? client.findIndex((l, i) => i > answerAskAt && /const toggleExtra = \(key\) => \{/.test(l)) : -1
+const answerAskBody = answerAskAt > 0 && answerAskEnd > answerAskAt ? client.slice(answerAskAt, answerAskEnd).join('\n') : ''
+ok(answerAskAt > 0 && answerAskEnd > answerAskAt, 'answerAsk is still the one handler for a review question', answerAskAt)
+ok(/load\(false, true\)/.test(answerAskBody), 'answering a review question refreshes the report without discarding the review', answerAskAt)
+ok(!/load\(false\)/.test(answerAskBody), 'answering a review question no longer clears the questions still waiting', answerAskAt)
+ok(/movedBytes: \(r\.movedBytes \|\| 0\) \+ \(\(asked && asked\.size\) \|\| 0\)/.test(answerAskBody), 'the moved stat adds the size of the answered file', answerAskAt)
+ok(/已移入回收站的文件/.test(client.join('\n')) && !/已自动清理/.test(client.join('\n')), 'files moved by a manual answer are not filed under "cleaned automatically"', answerAskAt)
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

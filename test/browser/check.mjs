@@ -1591,11 +1591,19 @@ async function openPage(url) {
         for (let i = 0; i < 100; i++) { shown = await bodyText(page); if (shown.includes('本次分析') && shown.includes('P4b mock launch')) break; await wait(100) }
         ok(shown.includes('本次分析') && shown.includes('P4b mock launch'), 'the kept finished pass is on screen first')
         const before = await log()
-        const clicked = await at(page, `(() => {
-          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '看下一批' && !x.disabled)
-          if (!b) return 'no button'
-          b.click(); return 'ok'
-        })()`)
+        // The pass card can paint before its plan page has loaded: the button
+        // is on screen but still disabled for a moment. One headless run read
+        // it in that gap and failed "no button" although nothing was wrong.
+        let clicked = 'no button'
+        for (let i = 0; i < 60; i++) {
+          clicked = await at(page, `(() => {
+            const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '看下一批' && !x.disabled)
+            if (!b) return 'no button'
+            b.click(); return 'ok'
+          })()`)
+          if (clicked === 'ok') break
+          await wait(100)
+        }
         ok(clicked === 'ok', 'the finished pass still offers 看下一批: ' + clicked)
         let next = ''
         for (let i = 0; i < 80; i++) { next = await bodyText(page); if (next.includes('Second page artwork')) break; await wait(100) }
@@ -1624,11 +1632,16 @@ async function openPage(url) {
         for (let i = 0; i < 100; i++) { shown = await bodyText(again); if (shown.includes('本次分析') && shown.includes('P4b mock launch')) break; await wait(100) }
         ok(shown.includes('本次分析'), 'reopening the tab adopts the kept pass again')
         const before = await log()
-        const clicked = await at(again, `(() => {
-          const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '重新估算' && !x.disabled)
-          if (!b) return 'no button'
-          b.click(); return 'ok'
-        })()`)
+        let clicked = 'no button'
+        for (let i = 0; i < 60; i++) {
+          clicked = await at(again, `(() => {
+            const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '重新估算' && !x.disabled)
+            if (!b) return 'no button'
+            b.click(); return 'ok'
+          })()`)
+          if (clicked === 'ok') break
+          await wait(100)
+        }
         ok(clicked === 'ok', 'a finished pass offers 重新估算: ' + clicked)
         let fresh = ''
         for (let i = 0; i < 80; i++) { fresh = await bodyText(again); if (fresh.includes('待分析对话') && !fresh.includes('本次分析')) break; await wait(100) }
@@ -1787,6 +1800,81 @@ async function openPage(url) {
     }
   } else {
     console.log('SKIP: move wording needs Node 21+ (WebSocket)')
+  }
+}
+
+// ── answering one model question must not wipe the rest of the review ───────
+// Clicking 清理 on a question in the review tab moves that one file and then
+// refreshes the report. The host does not keep model verdicts, so that refresh
+// is the only place the remaining questions and the moved stats live; it used
+// to call load(false) without keepReview and clear all of them. ASK_KEEP=1
+// makes the replay review ask about two files and drop only the answered one
+// from /report, the way the host does after moving a file to the trash.
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 27
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), ASK_KEEP: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('ask-keep replay server did not start')
+      page = await openPage(`http://127.0.0.1:${port}/?mode=tab&tab=review&stop=9000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      const log = async () => (await (await fetch(`http://127.0.0.1:${port}/__log`)).json())
+      const askCards = () => page.evaluate("(() => [...document.querySelectorAll('.sw-card')].filter((c) => c.textContent.includes('模型问：')).map((c) => c.textContent))()")
+      let shown = ''
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('让模型复核')) break; await wait(100) }
+      const ran = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '让模型复核'); if (!b) return 'no button'; b.click(); return 'ok' })()")
+      ok(ran === 'ok', 'the review tab offers 让模型复核: ' + ran)
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('需要你决定') && shown.includes('late-cache.json')) break; await wait(100) }
+      ok(shown.includes('需要你决定') && shown.includes('graph-restore.ts') && shown.includes('late-cache.json'), 'the review asks about both uncertain files')
+      let asks = await askCards()
+      ok(Array.isArray(asks) && asks.length === 2, 'two questions are waiting for the user: ' + (asks && asks.length))
+      const before = await log()
+      const clicked = await page.evaluate(`(() => {
+        const card = [...document.querySelectorAll('.sw-card')].find((c) => c.textContent.includes('模型问：') && c.textContent.includes('graph-restore.ts'))
+        const b = card && [...card.querySelectorAll('button')].find((x) => x.textContent.trim() === '清理')
+        if (!b) return 'no button'
+        b.click()
+        return 'ok'
+      })()`)
+      ok(clicked === 'ok', 'the first uncertain file offers 清理: ' + clicked)
+      let toast = ''
+      for (let i = 0; i < 80; i++) {
+        toast = String(await page.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()"))
+        if (toast.includes('已移到回收站')) break
+        await wait(100)
+      }
+      ok(toast.includes('已移到回收站'), 'cleaning one uncertain file reports it moved: ' + (toast || 'no toast'))
+      let afterLog = before
+      for (let i = 0; i < 80; i++) {
+        afterLog = await log()
+        if (afterLog.report > before.report) break
+        await wait(100)
+      }
+      ok(afterLog.report > before.report, 'the page re-reads the report after moving one file: /report ' + before.report + ' → ' + afterLog.report)
+      await wait(500)
+      const after = await text()
+      ok(after.includes('需要你决定') && after.includes('late-cache.json'), 'the remaining question survives the refresh that follows the move')
+      asks = await askCards()
+      ok(Array.isArray(asks) && asks.length === 1 && !asks[0].includes('graph-restore.ts'), 'only the answered question leaves the ask list: ' + (asks && asks.length) + ' left')
+      ok(/待你决定\s*1 项/.test(after), 'the review still counts the one question left open: ' + (after.match(/待你决定[\s\S]{0,16}/) || ['missing'])[0].replace(/\s+/g, ' '))
+      ok(/已移入回收站\s*1 项\s*1\.7 KB/.test(after), 'the moved stat counts the answered file and adds its size: ' + (after.match(/已移入回收站[\s\S]{0,28}/) || ['missing'])[0].replace(/\s+/g, ' '))
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: review answer refresh needs Node 21+ (WebSocket)')
   }
 }
 

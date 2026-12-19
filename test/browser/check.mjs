@@ -1878,6 +1878,56 @@ async function openPage(url) {
   }
 }
 
+// ── a disk selection must not outlive the row it points at ───────────────────
+// While a disk review is running the page polls /disk/status every 1.5 s. If
+// another tab (or the review itself) removes a file the user has ticked, the
+// next poll has no row for that key. The bottom strip used to keep counting it:
+// "已选 1 项 · 0 B" with nothing ticked, and 移到回收站 silently did nothing
+// because the dialog found no picked rows. DISK_STATE=pruneSel holds a running
+// job open; ?prune=1 makes the next status answer drop the ticked temp file.
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 28
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), DISK_STATE: 'pruneSel' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('prune-selection replay server did not start')
+      page = await openPage(`http://127.0.0.1:${port}/?mode=disk&stop=6000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      let shown = ''
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('msi9f2')) break; await wait(100) }
+      ok(shown.includes('msi9f2'), 'the disk tab lists the temp file before anything is ticked')
+      const picked = await page.evaluate("(() => { const b = [...document.querySelectorAll('input[type=checkbox]')].find((x) => !x.getAttribute('aria-label')); if (!b) return 'no row checkbox'; b.click(); return 'ok' })()")
+      ok(picked === 'ok', 'the temp file row can be ticked: ' + picked)
+      for (let i = 0; i < 30; i++) { shown = await text(); if (shown.includes('已选 1 项')) break; await wait(100) }
+      ok(shown.includes('已选 1 项'), 'ticking the row shows the selection strip: ' + (shown.match(/已选[^\n]*/) || ['none'])[0])
+      await page.evaluate("fetch('/plugins/dsh-sweeper/disk/status?prune=1').then((r) => r.json()).then((j) => j.rows.length)")
+      for (let i = 0; i < 30; i++) { shown = await text(); if (!shown.includes('msi9f2')) break; await wait(200) }
+      ok(!shown.includes('msi9f2'), 'after the next status poll the removed file is no longer listed')
+      await wait(300)
+      shown = await text()
+      const controls = await page.evaluate("(() => ({ checked: [...document.querySelectorAll('input[type=checkbox]:checked')].filter((x) => !x.getAttribute('aria-label')).length, clear: [...document.querySelectorAll('button')].some((x) => x.textContent.trim() === '清除选择') }))()")
+      ok(!shown.includes('已选 '), 'a selection whose row vanished in a refresh is dropped instead of showing 已选 1 项 · 0 B: ' + (shown.match(/已选[^\n]*/) || ['no selection strip'])[0])
+      ok(controls.checked === 0 && controls.clear === false, 'no selection control outlives the row it pointed at: ' + JSON.stringify(controls))
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: disk selection pruning needs Node 21+ (WebSocket)')
+  }
+}
+
 
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')

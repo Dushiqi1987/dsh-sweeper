@@ -225,6 +225,10 @@ let DISK_REVIEWING = process.env.DISK_REVIEWING === '1' || process.env.DISK_STAT
 // `DISK_STATE=upgradedDanger`: a review that is still running marks one of the
 // chosen files dangerous after the confirm dialog has already been opened.
 let DISK_UPGRADED = false
+// `DISK_STATE=pruneSel`: a review is still running and another tab deletes a
+// file the user has ticked on the disk page. After ?prune=1 the status poll no
+// longer lists that file, while the running job keeps the page polling.
+let DISK_PRUNED = false
 // `DISK_MORE=1`: the first pass stops at the cap, and "look further" brings a
 // second page of files — the state a full Temp folder really produces.
 const MORE_ROWS = [
@@ -590,6 +594,19 @@ const server = http.createServer(async (req, res) => {
         ...view,
         review: { state: 'running', ms: 4200, total: 5, reviewed: DISK_UPGRADED ? 4 : 3, changed: 2, failed: 0, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 } },
         job: { id: 'job-disk', state: 'running', total: 5, done: DISK_UPGRADED ? 4 : 3, changed: 2, failed: 0, ms: 4200, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 }, errors: [] },
+      })
+    }
+    if (process.env.DISK_STATE === 'pruneSel') {
+      if (url.searchParams.get('prune') === '1') DISK_PRUNED = true
+      const view = diskView()
+      if (DISK_PRUNED) {
+        view.rows = view.rows.filter((r) => r.key !== 'disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp')
+        view.tiers = { ...view.tiers, safe: { count: DISK_TIERS.safe.count - 1, bytes: DISK_TIERS.safe.bytes - 73400320 } }
+      }
+      return json(res, 200, {
+        ...view,
+        review: { state: 'running', ms: 4200, total: 5, reviewed: 2, changed: 2, failed: 0, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 } },
+        job: { id: 'job-disk', state: 'running', total: 5, done: 2, changed: 2, failed: 0, ms: 4200, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 }, errors: [] },
       })
     }
     if (!DISK_REVIEWING) return json(res, 200, diskView())

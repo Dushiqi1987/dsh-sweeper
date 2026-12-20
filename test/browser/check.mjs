@@ -1878,6 +1878,82 @@ async function openPage(url) {
   }
 }
 
+// ── a deep clean must refresh the report it publishes to other tabs ──────────
+// The host forgets moved paths in its published report and kept deep pass
+// (forgetPaths). The deep tab used to update only the trash list, so switching
+// to 扫描结果 still offered the very files that had just been moved to the
+// recycle bin. DEEP_CLEAN=1 replays that host behaviour for a deep delete of
+// the three safe sweep items from the kept pass.
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 29
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), KEEP_JOB: '1', DEEP_CLEAN: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('deep clean replay server did not start')
+      page = await openPage(`http://127.0.0.1:${port}/?mode=tab&tab=deep&keepJob=1&stop=6000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      const log = async () => (await (await fetch(`http://127.0.0.1:${port}/__log`)).json())
+      let shown = ''
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('本次分析') && shown.includes('全部清理')) break; await wait(100) }
+      ok(shown.includes('本次分析') && shown.includes('全部清理'), 'the kept deep pass offers its sweep to clean')
+      const before = await log()
+      const clicked = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '全部清理' && !x.disabled); if (!b) return 'no button'; b.click(); return 'ok' })()")
+      ok(clicked === 'ok', 'the deep sweep offers 全部清理: ' + clicked)
+      let opened = ''
+      for (let i = 0; i < 40; i++) {
+        opened = await page.evaluate("(() => { const d = document.querySelector('[role=dialog]'); return d ? d.innerText : '' })()")
+        if (opened) break
+        await wait(100)
+      }
+      ok(opened.includes('移到回收站'), 'a deep clean asks for confirmation first: ' + (opened || 'no dialog').slice(0, 60))
+      const confirmed = await page.evaluate(`(() => {
+        const d = document.querySelector('[role=dialog]')
+        const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+        if (!b) return 'no confirm'
+        b.click()
+        return 'ok'
+      })()`)
+      ok(confirmed === 'ok', 'the deep clean confirmation can be accepted: ' + confirmed)
+      let toast = ''
+      for (let i = 0; i < 100; i++) {
+        toast = await page.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()")
+        if (toast.includes('已移到回收站')) break
+        await wait(100)
+      }
+      ok(toast.includes('已移到回收站'), 'the deep clean reports the move: ' + (toast || 'no toast'))
+      let after = before
+      for (let i = 0; i < 60; i++) {
+        after = await log()
+        if (after.report > before.report) break
+        await wait(100)
+      }
+      ok(after.report > before.report, 'the page re-reads the host report after a deep clean: /report ' + before.report + ' → ' + after.report)
+      const tabClicked = await page.evaluate("(() => { const b = [...document.querySelectorAll('[role=tab]')].find((x) => x.textContent.includes('扫描结果')); if (!b) return 'no tab'; b.click(); return 'ok' })()")
+      ok(tabClicked === 'ok', 'the report tab can be opened after a deep clean: ' + tabClicked)
+      let reportText = ''
+      for (let i = 0; i < 30; i++) { reportText = await text(); if (reportText.includes('graph-restore.ts')) break; await wait(100) }
+      ok(reportText.includes('graph-restore.ts'), 'the report still lists the file the deep pass did not move')
+      ok(!/launch-p4b\.ps1|probe\.sh|start-p4b-mock\.ps1/.test(reportText), 'no file moved by the deep clean is still offered on the report tab: ' + (reportText.match(/launch-p4b\.ps1|probe\.sh|start-p4b-mock\.ps1/g) || ['none']).join(', '))
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: deep clean report refresh needs Node 21+ (WebSocket)')
+  }
+}
+
 // ── a disk selection must not outlive the row it points at ───────────────────
 // While a disk review is running the page polls /disk/status every 1.5 s. If
 // another tab (or the review itself) removes a file the user has ticked, the

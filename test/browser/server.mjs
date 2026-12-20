@@ -68,6 +68,9 @@ const SLOW_DELETE = process.env.SLOW_DELETE === '1'
 // first page. The page has to move to page two when 看下一批 is clicked — a
 // finished pass (KEEP_JOB=1) must not stay glued over the requested page.
 const DEEP_PAGED = process.env.DEEP_PAGED === '1'
+// DEEP_CLEAN=1: like the host, a deep clean moves the named sweep items and
+// forgets them in both the published report and the kept deep pass.
+const DEEP_CLEAN = process.env.DEEP_CLEAN === '1'
 // Batches restored through POST /restore leave /trash, as they do on the host.
 const RESTORED = new Set()
 // DISK_BATCH=1 adds a batch from the disk tab, whose restore has to mention
@@ -134,7 +137,9 @@ function keptJob() {
     totals: { sessions: rows.length, done: rows.length, failed: 0,
       candidates: rows.reduce((n, r) => n + r.candidates, 0), hidden: 0,
       estTokens: 2174, calls: 6, tokens: { input: 8500, output: 1800 }, ms: 21000 },
-    sessions: rows, sweep: SWEEP.slice(0, 3), optional: [], rejected: [],
+    sessions: rows,
+    sweep: SWEEP.slice(0, 3).filter((it) => !PURGED.has(it.key) && !PURGED.has(it.path)),
+    optional: [], rejected: [],
   }
 }
 
@@ -445,6 +450,24 @@ const server = http.createServer(async (req, res) => {
   if (p === '/plugins/dsh-sweeper/delete' && req.method === 'POST') {
     if (SLOW_DELETE) await new Promise((r) => setTimeout(r, 1200))
     if (boom('delete', 500, 'the quarantine rejected every path')) return
+    if (DEEP_CLEAN) {
+      const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
+      if (body.deep === true) {
+        const keys = Array.isArray(body.keys) ? body.keys : []
+        const job = keptJob()
+        const live = job.sweep.concat(job.optional || [])
+        const byKey = new Map(live.map((it) => [it.key, it]))
+        const moved = keys.filter((k) => byKey.has(k))
+        for (const k of moved) PURGED.add(k)
+        const bytes = moved.reduce((n, k) => n + (byKey.get(k).size || 0), 0)
+        const rest = REPORT.items.filter((it) => !PURGED.has(it.key) && !PURGED.has(it.path))
+        return json(res, 200, {
+          batch: moved.length ? { id: 'mreplay7-777777', count: moved.length, bytes } : null,
+          moved, movedBytes: bytes, failed: [], refused: [],
+          tiers: askTiers(rest), items: rest.length, deep: keptJob(),
+        })
+      }
+    }
     if (ASK_KEEP) {
       const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
       const keys = Array.isArray(body.keys) ? body.keys : []

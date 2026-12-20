@@ -246,6 +246,32 @@ ok(!/load\(false\)/.test(answerAskBody), 'answering a review question no longer 
 ok(/movedBytes: \(r\.movedBytes \|\| 0\) \+ \(\(asked && asked\.size\) \|\| 0\)/.test(answerAskBody), 'the moved stat adds the size of the answered file', answerAskAt)
 ok(/已移入回收站的文件/.test(client.join('\n')) && !/已自动清理/.test(client.join('\n')), 'files moved by a manual answer are not filed under "cleaned automatically"', answerAskAt)
 
+// Moving files from 深度清理, 磁盘清理 or 模型建议 changes more than the trash
+// list: the host's forgetPaths drops them from the published report and from
+// any deep results it keeps. Those handlers used to refresh only /trash, so
+// other tabs kept offering files that had just moved to the recycle bin.
+const refreshMoveAt = client.findIndex((l) => /const refreshAfterMove = \(keepReview\) => \{/.test(l))
+const refreshMoveEnd = refreshMoveAt > 0 ? client.findIndex((l, i) => i > refreshMoveAt && /^\s+\}\s*$/.test(l)) : -1
+const refreshMoveBody = refreshMoveAt > 0 && refreshMoveEnd > refreshMoveAt ? client.slice(refreshMoveAt, refreshMoveEnd + 1).join('\n') : ''
+ok(refreshMoveAt > 0 && refreshMoveEnd > refreshMoveAt, 'there is one helper refreshing the data a move invalidates', refreshMoveAt)
+ok(/load\(false, keepReview === true\)/.test(refreshMoveBody), 'the post-move refresh keeps the review only when its own tab asks to', refreshMoveAt)
+ok(/getJSON\('\/deep\/status'\)/.test(refreshMoveBody) && /setDeepJob\(d\.job\)/.test(refreshMoveBody), 'the post-move refresh also re-reads any deep pass the host keeps', refreshMoveAt)
+const cleanExtraAt = client.findIndex((l) => /const cleanExtra = async \(keys\) => \{/.test(l))
+const cleanExtraEnd = cleanExtraAt > 0 ? client.findIndex((l, i) => i > cleanExtraAt && /const startDeep = async/.test(l)) : -1
+const cleanExtraBody = cleanExtraAt > 0 && cleanExtraEnd > cleanExtraAt ? client.slice(cleanExtraAt, cleanExtraEnd).join('\n') : ''
+ok(cleanExtraAt > 0 && cleanExtraEnd > cleanExtraAt, 'cleanExtra is still the one handler for model proposals', cleanExtraAt)
+ok(/if \(gone\.size > 0\) refreshAfterMove\(true\)/.test(cleanExtraBody), 'cleaning model proposals refreshes the report and keeps this review', cleanExtraAt)
+const doDiskCleanAt = client.findIndex((l) => /const doDiskClean = async \(\) => \{/.test(l))
+const doDiskCleanEnd = doDiskCleanAt > 0 ? client.findIndex((l, i) => i > doDiskCleanAt && /useEffect\(\(\) => \{ loadDiskRoots\(\); loadDisk\(\) \}/.test(l)) : -1
+const doDiskCleanBody = doDiskCleanAt > 0 && doDiskCleanEnd > doDiskCleanAt ? client.slice(doDiskCleanAt, doDiskCleanEnd).join('\n') : ''
+ok(doDiskCleanAt > 0 && doDiskCleanEnd > doDiskCleanAt, 'doDiskClean is still the one handler for disk moves', doDiskCleanAt)
+ok(/if \(moved > 0\) refreshAfterMove\(false\)/.test(doDiskCleanBody), 'a successful disk move refreshes the report and the deep pass', doDiskCleanAt)
+const doDeepCleanAt = client.findIndex((l) => /const doDeepClean = async \(\) => \{/.test(l))
+const doDeepCleanEnd = doDeepCleanAt > 0 ? client.findIndex((l, i) => i > doDeepCleanAt && /const exportJSON = \(\) => \{/.test(l)) : -1
+const doDeepCleanBody = doDeepCleanAt > 0 && doDeepCleanEnd > doDeepCleanAt ? client.slice(doDeepCleanAt, doDeepCleanEnd).join('\n') : ''
+ok(doDeepCleanAt > 0 && doDeepCleanEnd > doDeepCleanAt, 'doDeepClean is still the one handler for deep-pass moves', doDeepCleanAt)
+ok(/if \(n > 0\) refreshAfterMove\(false\)/.test(doDeepCleanBody), 'a successful deep clean refreshes the report instead of leaving moved rows on it', doDeepCleanAt)
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

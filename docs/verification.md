@@ -1342,6 +1342,16 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - CI 首轮（PR #143，Linux 三个 node 任务）在 `test/deep.mjs` 红了一条：新测试把写死 Windows 路径的 `D:\x\.scratch\sN.tmp` 交给 `candidatesOf()`，在 POSIX 上 `normKey()` 不把它当作 `.scratch` 候选，`n=0`。这是测试数据不跨平台，不是产物逻辑；改用 `fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch', 'sN.tmp')` 构造这台机器原生路径后本地 `deep pass OK`，其余断言不变，再推一次看 CI 转绿。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 深度清理、模型建议和待决问题撞上「列表已过期」时，页面说正在重新扫描却没有扫（2026-12-22）
+
+- 现象：在「深度清理」点「全部清理」、在「模型建议 · 可选清理」勾选后点「清理选中」、或在「需要你决定」里对某条模型提问点「清理」时，如果这份报告已经在别处刷新过，宿主会按 `requireToken()` 回 **409 `{ error: 'this list is out of date …', stale: true }`**。`humanError()` 已经把它翻成「这份列表在别处刷新过了，正在重新扫描」，但三处 `catch`（`doDeepClean`、`cleanExtra`、`answerAsk`）都只是弹红色「清理失败：这份列表在别处刷新过了，正在重新扫描」。页面根本没发 `/report` 请求，还拿着旧 `report.token`，用户再点一次仍是同一个 409。
+- 修复：`lib/client.js` 在这三个 `catch` 里分别识别 `err.status === 409 && err.data && err.data.stale`，先 `setToast({ tone: 'warn', text: '这份列表在别处刷新过了，正在重新扫描…' })` 再 `load(true)`（`doDeepClean` 仍先关掉确认框）；普通错误继续显示「清理失败：…」。这与 `doDelete`、`runReview`、`startDeep` 已有的过期分支一致。
+- 浏览器回放：`test/browser/server.mjs` 把 `STALE === '409'` 的检查从 `/delete` 成功分支之后提到它们之前（这是令牌层面的结果，不该被 `DEEP_CLEAN` / `ASK_KEEP` 的成功分支抢先），因此一条 `STALE: '409'` 的 mock 能分别回放三条路径。`test/browser/check.mjs` 新增 PORT+32（`KEEP_JOB=1 DEEP_CLEAN=1`：「全部清理」→ 确认）、PORT+33（`EXTRA=1`：勾选 `a.mjs` → 「清理选中 1 项」→ 确认）与 PORT+34（`ASK_KEEP=1`：在 `graph-restore.ts` 的提问卡点「清理」）三块；每块都断言 toast 含「正在重新扫描」且不含「清理失败」，并数 `/__log` 的 `report` 计数确实增加。
+- 先红：`exit=1 PASS=243 FAIL=6`，三条路径各 2 条失败（`FAIL a stale deep cleanup says it is rescanning, not a failed cleanup: 清理失败：这份列表在别处刷新过了，正在重新扫描`；`FAIL a stale deep cleanup really re-reads /report: 1 → 1`，extra 为 `2 → 2`，ask 为 `2 → 2`）。修后 Node 24 `test/browser/check.mjs` → **249 PASS / 0 FAIL**、`tab regression check OK`、exit 0。
+- 反向验证：把修好的 `lib/client.js` 拷贝到 `..\.tmp\client.stale409.fixed.js` 后 `git checkout -- lib/client.js`（保留新 mock 与断言）→ `exit=1 PASS=243 FAIL=6`，失败仍是那 6 条；把备份复制回去 SHA-256 一致，重跑 249 PASS。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (10 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，20 个 `test/*.mjs` 全部 exit 0。本轮改动文件：`lib/client.js`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null`；本轮无新增宿主路由）。
+
 ## 在扫描结果里清理后，保留着的深度清理结果仍列着已经进回收站的文件（2026-12-22）
 
 - 现象：先让深度清理跑出一轮结果，再切到「扫描结果」页点「清理」（或模型复核/「待你决定」里清理同一批文件）成功。宿主已经通过 `forgetPaths(result.movedPaths)` 把移走的路径从报告、模型建议 `state.extra` 和保留的 `deepJob` 里一起移除。但客户端 `doDelete` 成功后只调 `load(!!refused)` 和 `loadTrash()`；`runReview`、`answerAsk` 成功后只调 `load(false, true)` 和 `loadTrash()`——没有一个重读 `/deep/status`。页面里按列表挂载时就取回的 `deepJob` 仍是清理前的 finished 结果，切回「深度清理」还会列出 `launch-p4b.ps1`、`probe.sh` 这样已经进回收站的文件；点清理只会被宿主当成已经移走。

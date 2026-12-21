@@ -2151,6 +2151,135 @@ async function openPage(url) {
   }
 }
 
+// ── a stale 409 from the deep, extra or ask cleanup must really rescan ──────
+// These three clicks all explain a 409 via humanReason ("正在重新扫描") but
+// their catch blocks only showed a danger toast and never called load(true).
+// The old token stays on screen, so the retry can only fail again. STALE=409
+// is checked before the mock's success branches for these same delete flows;
+// each check reads /__log to tell a real re-read from a toast that only says so.
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const runStaleClean = async (name, port, extra, url, drive) => {
+      let srv = null
+      let page = null
+      try {
+        srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+          env: { ...process.env, PORT: String(port), STALE: '409', ...extra },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        let ready = false
+        srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+        for (let i = 0; i < 80 && !ready; i++) await wait(100)
+        if (!ready) throw new Error(name + ' stale replay server did not start')
+        page = await openPage(`http://127.0.0.1:${port}${url}`)
+        const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+        const log = async () => (await (await fetch(`http://127.0.0.1:${port}/__log`)).json())
+        await drive(page, text, log)
+      } catch (e) {
+        fails.push(String(e && e.message ? e.message : e))
+        console.log('FAIL ' + e.message)
+      } finally {
+        if (page) await page.close()
+        if (srv) srv.kill()
+      }
+    }
+    const waitToast = async (page, until) => {
+      let toast = ''
+      for (let i = 0; i < 80; i++) {
+        toast = String(await page.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()"))
+        if (until.test(toast)) break
+        await wait(100)
+      }
+      return toast
+    }
+    const toastSaysRescan = (name, toast) => {
+      ok(toast.includes('正在重新扫描') && !toast.includes('清理失败'),
+        'a stale ' + name + ' cleanup says it is rescanning, not a failed cleanup: ' + (toast || 'no toast'))
+    }
+    const reportReread = async (name, page, log, before) => {
+      let after = before
+      for (let i = 0; i < 80; i++) { after = await log(); if (after.report > before.report) break; await wait(100) }
+      ok(after.report > before.report, 'a stale ' + name + ' cleanup really re-reads /report: ' + before.report + ' → ' + after.report)
+    }
+
+    await runStaleClean('deep', PORT + 32, { KEEP_JOB: '1', DEEP_CLEAN: '1' }, '/?mode=tab&tab=deep&keepJob=1&stop=9000',
+      async (page, text, log) => {
+        let shown = ''
+        for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('本次分析') && shown.includes('全部清理')) break; await wait(100) }
+        ok(shown.includes('全部清理'), 'the stale-deep replay starts with a kept pass: ' + (shown.match(/全部清理/) || ['missing'])[0])
+        const before = await log()
+        const clicked = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '全部清理' && !x.disabled); if (!b) return 'no button'; b.click(); return 'ok' })()")
+        ok(clicked === 'ok', 'the deep sweep can open its confirmation: ' + clicked)
+        for (let i = 0; i < 40; i++) { if (await page.evaluate("!!document.querySelector('[role=dialog]')")) break; await wait(100) }
+        const confirmed = await page.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (!b) return 'no confirm'
+          b.click()
+          return 'ok'
+        })()`)
+        ok(confirmed === 'ok', 'the deep sweep confirmation can be accepted: ' + confirmed)
+        const toast = await waitToast(page, /正在重新扫描|清理失败|已移到回收站/)
+        toastSaysRescan('deep', toast)
+        await reportReread('deep', page, log, before)
+      })
+
+    await runStaleClean('extra', PORT + 33, { EXTRA: '1' }, '/?mode=tab&tab=review&stop=9000',
+      async (page, text, log) => {
+        let shown = ''
+        for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('让模型复核')) break; await wait(100) }
+        await wait(500)
+        const ran = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '让模型复核'); if (!b) return 'no button'; b.click(); return 'ok' })()")
+        ok(ran === 'ok', 'the extra stale replay offers 让模型复核: ' + ran)
+        for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('模型建议 · 可选清理') && shown.includes('a.mjs')) break; await wait(100) }
+        ok(shown.includes('模型建议 · 可选清理') && shown.includes('a.mjs'), 'the replay shows the two optional suggestions')
+        const picked = await page.evaluate("(() => { const x = [...document.querySelectorAll('input[type=checkbox]')].find((c) => String(c.getAttribute('aria-label') || '').endsWith('a.mjs')); if (!x) return 'no checkbox'; x.click(); return 'ok' })()")
+        ok(picked === 'ok', 'an optional suggestion can be ticked: ' + picked)
+        for (let i = 0; i < 40; i++) { shown = await text(); if (shown.includes('清理选中 1 项')) break; await wait(100) }
+        const before = await log()
+        const opened = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '清理选中 1 项'); if (!b) return 'no button'; b.click(); return 'ok' })()")
+        ok(opened === 'ok', 'the optional selection opens its confirmation: ' + opened)
+        for (let i = 0; i < 40; i++) { if ((await page.evaluate("(() => { const d = document.querySelector('[role=dialog]'); return d ? d.innerText : '' })()")).includes('清理模型建议的文件')) break; await wait(100) }
+        const confirmed = await page.evaluate(`(() => {
+          const d = document.querySelector('[role=dialog]')
+          const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+          if (!b) return 'no confirm'
+          b.click()
+          return 'ok'
+        })()`)
+        ok(confirmed === 'ok', 'the optional cleanup confirmation can be accepted: ' + confirmed)
+        const toast = await waitToast(page, /正在重新扫描|清理失败|已移到回收站/)
+        toastSaysRescan('extra', toast)
+        await reportReread('extra', page, log, before)
+      })
+
+    await runStaleClean('ask', PORT + 34, { ASK_KEEP: '1' }, '/?mode=tab&tab=review&stop=9000',
+      async (page, text, log) => {
+        let shown = ''
+        for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('让模型复核')) break; await wait(100) }
+        await wait(500)
+        const ran = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '让模型复核'); if (!b) return 'no button'; b.click(); return 'ok' })()")
+        ok(ran === 'ok', 'the ask stale replay offers 让模型复核: ' + ran)
+        for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('需要你决定') && shown.includes('late-cache.json')) break; await wait(100) }
+        ok(shown.includes('需要你决定') && shown.includes('graph-restore.ts') && shown.includes('late-cache.json'), 'the review asks about both uncertain files before the stale answer')
+        const before = await log()
+        const clicked = await page.evaluate(`(() => {
+          const card = [...document.querySelectorAll('.sw-card')].find((c) => c.textContent.includes('模型问：') && c.textContent.includes('graph-restore.ts'))
+          const b = card && [...card.querySelectorAll('button')].find((x) => x.textContent.trim() === '清理')
+          if (!b) return 'no button'
+          b.click()
+          return 'ok'
+        })()`)
+        ok(clicked === 'ok', 'the stale ask still offers 清理: ' + clicked)
+        const toast = await waitToast(page, /正在重新扫描|清理失败|已移到回收站/)
+        toastSaysRescan('ask', toast)
+        await reportReread('ask', page, log, before)
+      })
+  } else {
+    console.log('SKIP: stale deep/extra/ask cleanup rescan needs Node 21+ (WebSocket)')
+  }
+}
+
 
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')

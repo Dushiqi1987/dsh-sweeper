@@ -2077,6 +2077,80 @@ async function openPage(url) {
   }
 }
 
+// ── a report-tab cleanup must also refresh the kept deep pass ────────────────
+// The host forgets moved paths from the report and from the kept deep job
+// (forgetPaths). If a finished pass was already adopted on mount, the page used
+// to re-read only /report, so switching to 深度清理 still offered rows that
+// were in the recycle bin and clicking one failed with "not in the current
+// deep results". REPORT_DELETE_DEEP=1 replays the host forgetting moved rows
+// from keptJob().
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 31
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), KEEP_JOB: '1', REPORT_DELETE_DEEP: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('post-clean deep refresh replay server did not start')
+      page = await openPage(`http://127.0.0.1:${port}/?mode=tab&tab=report&stop=9000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      const log = async () => (await (await fetch(`http://127.0.0.1:${port}/__log`)).json())
+      let shown = ''
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('一键清理')) break; await wait(100) }
+      ok(shown.includes('一键清理 2 项'), 'the report tab offers its two safe rows to clean: ' + (shown.match(/一键清理[^\n]*/) || ['missing'])[0])
+      await wait(400)
+      const before = await log()
+      const clicked = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.indexOf('一键清理') >= 0); if (!b) return 'no button'; b.click(); return 'ok' })()")
+      ok(clicked === 'ok', 'the report one-click cleanup can be opened: ' + clicked)
+      let opened = ''
+      for (let i = 0; i < 40; i++) {
+        opened = await page.evaluate("(() => { const d = document.querySelector('[role=dialog]'); return d ? d.innerText : '' })()")
+        if (opened) break
+        await wait(100)
+      }
+      ok(opened.includes('移到回收站'), 'the report cleanup asks for confirmation first: ' + (opened || 'no dialog').slice(0, 60))
+      const confirmed = await page.evaluate(`(() => {
+        const d = document.querySelector('[role=dialog]')
+        const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+        if (!b) return 'no confirm'
+        b.click()
+        return 'ok'
+      })()`)
+      ok(confirmed === 'ok', 'the report cleanup confirmation can be accepted: ' + confirmed)
+      let toast = ''
+      for (let i = 0; i < 100; i++) {
+        toast = String(await page.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()"))
+        if (toast.includes('已移到回收站')) break
+        await wait(100)
+      }
+      ok(toast.includes('已移到回收站'), 'the report cleanup reports the move: ' + (toast || 'no toast'))
+      let after = before
+      for (let i = 0; i < 80; i++) { after = await log(); if (after.report > before.report) break; await wait(100) }
+      ok(after.report > before.report, 'the page re-reads the report after the cleanup: /report ' + before.report + ' → ' + after.report)
+      const tabClicked = await page.evaluate("(() => { const b = [...document.querySelectorAll('[role=tab]')].find((x) => x.textContent.includes('深度清理')); if (!b) return 'no tab'; b.click(); return 'ok' })()")
+      ok(tabClicked === 'ok', 'the deep tab can be opened after a report cleanup: ' + tabClicked)
+      let deepText = ''
+      for (let i = 0; i < 60; i++) { deepText = await text(); if (deepText.includes('start-p4b-mock.ps1') && !/launch-p4b\.ps1|probe\.sh/.test(deepText)) break; await wait(100) }
+      ok(deepText.includes('start-p4b-mock.ps1'), 'the deep pass still offers the sweep row that was not moved: ' + (deepText.match(/start-p4b-mock\.ps1/) || ['missing'])[0])
+      ok(!/launch-p4b\.ps1|probe\.sh/.test(deepText), 'after a report cleanup the kept deep pass no longer offers the moved rows: ' + (deepText.match(/launch-p4b\.ps1|probe\.sh/g) || ['none']).join(', '))
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: report cleanup deep refresh needs Node 21+ (WebSocket)')
+  }
+}
+
 
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')

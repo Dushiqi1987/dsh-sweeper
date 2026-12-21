@@ -76,6 +76,10 @@ const DEEP_PAGED = process.env.DEEP_PAGED === '1'
 // DEEP_CLEAN=1: like the host, a deep clean moves the named sweep items and
 // forgets them in both the published report and the kept deep pass.
 const DEEP_CLEAN = process.env.DEEP_CLEAN === '1'
+// REPORT_DELETE_DEEP=1: a normal delete from the report tab also forgets the
+// moved rows in the kept deep pass, like the host's forgetPaths. The page only
+// sees the pruned keptJob() if it asks /deep/status again after the move.
+const REPORT_DELETE_DEEP = process.env.REPORT_DELETE_DEEP === '1'
 // Batches restored through POST /restore leave /trash, as they do on the host.
 const RESTORED = new Set()
 // DISK_BATCH=1 adds a batch from the disk tab, whose restore has to mention
@@ -455,6 +459,19 @@ const server = http.createServer(async (req, res) => {
   if (p === '/plugins/dsh-sweeper/delete' && req.method === 'POST') {
     if (SLOW_DELETE) await new Promise((r) => setTimeout(r, 1200))
     if (boom('delete', 500, 'the quarantine rejected every path')) return
+    if (REPORT_DELETE_DEEP) {
+      const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
+      const keys = Array.isArray(body.keys) ? body.keys : []
+      const byKey = new Map(REPORT.items.map((it) => [it.key, it]))
+      const moved = keys.filter((k) => byKey.has(k))
+      for (const k of moved) PURGED.add(k)
+      const bytes = moved.reduce((n, k) => n + (byKey.get(k).size || 0), 0)
+      const rest = REPORT.items.filter((it) => !PURGED.has(it.key))
+      return json(res, 200, {
+        batch: moved.length ? { id: 'mreplay8-888888', count: moved.length, bytes } : null,
+        moved, movedBytes: bytes, failed: [], refused: [], tiers: askTiers(rest), items: rest.length,
+      })
+    }
     if (DEEP_CLEAN) {
       const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
       if (body.deep === true) {

@@ -247,6 +247,7 @@ ok(/movedBytes: \(r\.movedBytes \|\| 0\) \+ \(Number\.isFinite\(res\.movedBytes\
 ok(/if \(!\(res\.moved \|\| \[\]\)\.includes\(key\)\)/.test(answerAskBody), 'answering a review question checks the host response before counting the key as moved', answerAskAt)
 ok(/tone: 'warn'/.test(answerAskBody) && /没有文件被移动/.test(answerAskBody), 'a cleanup that moved nothing says so instead of claiming success', answerAskAt)
 ok(/已移入回收站的文件/.test(client.join('\n')) && !/已自动清理/.test(client.join('\n')), 'files moved by a manual answer are not filed under "cleaned automatically"', answerAskAt)
+ok(/refreshDeepAfterMove\(\)/.test(answerAskBody), 'answering a review question also re-reads the deep pass a move invalidated', answerAskAt)
 
 // Moving files from 深度清理, 磁盘清理 or 模型建议 changes more than the trash
 // list: the host's forgetPaths drops them from the published report and from
@@ -257,7 +258,19 @@ const refreshMoveEnd = refreshMoveAt > 0 ? client.findIndex((l, i) => i > refres
 const refreshMoveBody = refreshMoveAt > 0 && refreshMoveEnd > refreshMoveAt ? client.slice(refreshMoveAt, refreshMoveEnd + 1).join('\n') : ''
 ok(refreshMoveAt > 0 && refreshMoveEnd > refreshMoveAt, 'there is one helper refreshing the data a move invalidates', refreshMoveAt)
 ok(/load\(false, keepReview === true\)/.test(refreshMoveBody), 'the post-move refresh keeps the review only when its own tab asks to', refreshMoveAt)
-ok(/getJSON\('\/deep\/status'\)/.test(refreshMoveBody) && /setDeepJob\(d\.job\)/.test(refreshMoveBody), 'the post-move refresh also re-reads any deep pass the host keeps', refreshMoveAt)
+ok(/refreshDeepAfterMove\(\)/.test(refreshMoveBody), 'the post-move refresh delegates to the shared deep-pass refresh', refreshMoveAt)
+const deepRefreshAt = client.findIndex((l) => /const refreshDeepAfterMove = \(\) => \{/.test(l))
+const deepRefreshEnd = deepRefreshAt > 0 ? client.findIndex((l, i) => i > deepRefreshAt && /^\s+\}\s*$/.test(l)) : -1
+const deepRefreshBody = deepRefreshAt > 0 && deepRefreshEnd > deepRefreshAt ? client.slice(deepRefreshAt, deepRefreshEnd + 1).join('\n') : ''
+ok(deepRefreshAt > 0 && deepRefreshEnd > deepRefreshAt, 'there is one helper that re-reads a deep pass after files moved', deepRefreshAt)
+ok(/getJSON\('\/deep\/status'\)/.test(deepRefreshBody) && /setDeepJob\(d\.job\)/.test(deepRefreshBody), 'the deep-pass refresh re-reads the job the host kept', deepRefreshAt)
+const doDeleteEnd = doDeleteAt > 0 ? client.findIndex((l, i) => i > doDeleteAt && /const doRestore = async \(id\) => \{/.test(l)) : -1
+const doDeleteBody = doDeleteAt > 0 && doDeleteEnd > doDeleteAt ? client.slice(doDeleteAt, doDeleteEnd).join('\n') : ''
+ok(/refreshDeepAfterMove\(\)/.test(doDeleteBody), 'moving report candidates also re-reads the deep pass a move invalidated', doDeleteAt)
+const runReviewAt = client.findIndex((l) => /const runReview = async \(\) => \{/.test(l))
+const runReviewEnd = runReviewAt > 0 ? client.findIndex((l, i) => i > runReviewAt && /const answerAsk = async \(key, clean\) => \{/.test(l)) : -1
+const runReviewBody = runReviewAt > 0 && runReviewEnd > runReviewAt ? client.slice(runReviewAt, runReviewEnd).join('\n') : ''
+ok(/refreshDeepAfterMove\(\)/.test(runReviewBody), 'a finished model review also re-reads the deep pass a move invalidated', runReviewAt)
 const cleanExtraAt = client.findIndex((l) => /const cleanExtra = async \(keys\) => \{/.test(l))
 const cleanExtraEnd = cleanExtraAt > 0 ? client.findIndex((l, i) => i > cleanExtraAt && /const startDeep = async/.test(l)) : -1
 const cleanExtraBody = cleanExtraAt > 0 && cleanExtraEnd > cleanExtraAt ? client.slice(cleanExtraAt, cleanExtraEnd).join('\n') : ''

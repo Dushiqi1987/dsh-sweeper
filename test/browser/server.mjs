@@ -459,6 +459,12 @@ const server = http.createServer(async (req, res) => {
   if (p === '/plugins/dsh-sweeper/delete' && req.method === 'POST') {
     if (SLOW_DELETE) await new Promise((r) => setTimeout(r, 1200))
     if (boom('delete', 500, 'the quarantine rejected every path')) return
+    // A stale report token is a property of the token, not of which reply
+    // shape the scenario would otherwise return. Check it before the
+    // deep/extra/ask success branches so those paths can replay 409 too.
+    if (STALE === '409') {
+      return json(res, 409, { error: 'this list is out of date because the report was refreshed elsewhere; scanning again', stale: true })
+    }
     if (REPORT_DELETE_DEEP) {
       const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
       const keys = Array.isArray(body.keys) ? body.keys : []
@@ -518,9 +524,6 @@ const server = http.createServer(async (req, res) => {
         moved, movedBytes: bytes, failed: [], refused: [],
         tiers: askTiers(rest), items: rest.length,
       })
-    }
-    if (STALE === '409') {
-      return json(res, 409, { error: 'this list is out of date because the report was refreshed elsewhere; scanning again', stale: true })
     }
     if (STALE === 'gone') {
       return json(res, 200, {

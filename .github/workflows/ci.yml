@@ -50,6 +50,9 @@ jobs:
       - name: Tool loop, workspace jail, discovered candidates
         run: node test/agent.mjs
 
+      - name: Concurrent deep starts share one flight
+        run: node test/deep-race.mjs
+
       - name: Store screenshots resolve
         run: node test/screenshots.mjs
 

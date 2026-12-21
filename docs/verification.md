@@ -1342,6 +1342,16 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - CI 首轮（PR #143，Linux 三个 node 任务）在 `test/deep.mjs` 红了一条：新测试把写死 Windows 路径的 `D:\x\.scratch\sN.tmp` 交给 `candidatesOf()`，在 POSIX 上 `normKey()` 不把它当作 `.scratch` 候选，`n=0`。这是测试数据不跨平台，不是产物逻辑；改用 `fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch', 'sN.tmp')` 构造这台机器原生路径后本地 `deep pass OK`，其余断言不变，再推一次看 CI 转绿。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 连点两次「开始深度分析」会同时跑两轮，第一轮既看不见也停不了（2026-12-22）
+
+- 现象：深度清理需要先读会话日志做预演，再 `deepJob = job` 发布任务。`/deep/start` 只在入口检查 `deepJob.state === 'running'`；两个几乎同时到达的请求都在预演等待期间看到旧状态，于是都返回 202、各建一个 job、各调一次模型。`/deep/status` 只返回后写入的那个 job，`/deep/cancel` 也只能停后一个；前一个任务继续消耗 token，在页面上完全不可见。
+- 原因：`lib/index.js` 把「检查有没有正在跑的任务」放在 `await planDeep(...)` 之前，却把 `deepJob = job` 放在 await 之后，没有在异步等待期间占位。两个并发请求可以同时越过检查。
+- 修复：`lib/index.js` 在 `apply` 的深度状态里新增 `deepStarting` 单飞标志：通过「已有任务在跑」检查后立即置位，整个异步规划和发布阶段用 `try / finally` 包住，发布完或任意失败路径都在 finally 复位；入口同时检查 `deepStarting || deepJob.state === 'running'`，后到的请求得到 409，不读日志、不建任务、不调用模型。
+- 回归测试：新增 `test/deep-race.mjs`，用真实 `apply` + 注册的路由处理器、带栅栏的 `sessionPersistence`（两条会话，在 `open()` 上等待）和计数的 `llm.prepareCall` 驱动；同时发起两个 `POST /deep/start`（`refresh:true, consent:true, maxSessions:1, concurrency:1, agent:false`），等第一个请求进入预演后再发起第二个/等待片刻，放行栅栏，断言恰有一个 202、另一个 409、只有一次真实模型流调用，且 `/deep/status` 的 job 正常跑完。测试兼容 Node 14（补 `AbortController` shim），只写系统临时目录的 `DSH_HOME`。`.github/workflows/ci.yml` 新增步骤运行它。
+- 先红：`node test/deep-race.mjs` → `exit=1`，6 条断言失败：`the first start reached the asynchronous plan 2`、`a second start did not enter the plan while the first is planning 2`、`only one concurrent deep start is accepted`（两个 `{"status":202,...}`）、`the other concurrent start gets a conflict [202,202]`、`the accepted start still returns one job id`（因有两个 jobId）、`only one paid model call was made 2`。
+- 修后：Node 24 与 Node 14 下都运行 `test/deep-race.mjs`，7 条断言全部 `ok`（只有一次 202、另一个 409、一次模型调用）。反向验证：把修好的 `lib/index.js` 备份到 `..\.tmp\index.deep-race-fixed.js` 后 `git checkout -- lib/index.js`（新测试保留）→ 同样 6 条失败、`exit=1`；恢复备份后 `deep-race OK`。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (10 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，21 个 `test/*.mjs`（含新测试）全部 exit 0。本轮改动文件：`lib/index.js`、`test/deep-race.mjs`、`.github/workflows/ci.yml`、`README.md`、`docs/verification.md`。
+
 ## 深度清理、模型建议和待决问题撞上「列表已过期」时，页面说正在重新扫描却没有扫（2026-12-22）
 
 - 现象：在「深度清理」点「全部清理」、在「模型建议 · 可选清理」勾选后点「清理选中」、或在「需要你决定」里对某条模型提问点「清理」时，如果这份报告已经在别处刷新过，宿主会按 `requireToken()` 回 **409 `{ error: 'this list is out of date …', stale: true }`**。`humanError()` 已经把它翻成「这份列表在别处刷新过了，正在重新扫描」，但三处 `catch`（`doDeepClean`、`cleanExtra`、`answerAsk`）都只是弹红色「清理失败：这份列表在别处刷新过了，正在重新扫描」。页面根本没发 `/report` 请求，还拿着旧 `report.token`，用户再点一次仍是同一个 409。

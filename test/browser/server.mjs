@@ -50,6 +50,11 @@ const PURGED_BATCHES = new Set()
 // other question, the moved stats) were never stored by the host: they exist
 // only in the page, so the refresh after the move must not drop them.
 const ASK_KEEP = process.env.ASK_KEEP === '1'
+// ASK_GONE=1 (with ASK_KEEP=1): the uncertain file is already gone by the
+// time 清理 is clicked. The host answers 200 with no batch, moved: [] and a
+// per-file "gone" reason — the page must not remove the question or count it
+// as moved just because the request returned 200.
+const ASK_GONE = process.env.ASK_GONE === '1'
 const LOST = process.env.LOST || ''
 // An empty page: no folders yet, nothing scanned. "用默认目录" has to work here.
 const EMPTY_ROOTS = process.env.DISK_EMPTY === '1'
@@ -473,6 +478,13 @@ const server = http.createServer(async (req, res) => {
       const keys = Array.isArray(body.keys) ? body.keys : []
       const live = askItems()
       const byKey = new Map(live.map((it) => [it.key, it]))
+      if (ASK_GONE) {
+        return json(res, 200, {
+          batch: null, moved: [], movedBytes: 0,
+          failed: keys.map((key) => ({ path: (byKey.get(key) || {}).path || key, reason: 'gone' })), refused: [],
+          tiers: askTiers(live), items: live.length,
+        })
+      }
       const moved = keys.filter((k) => byKey.has(k))
       for (const k of moved) PURGED.add(k)
       const bytes = moved.reduce((n, k) => n + (byKey.get(k).size || 0), 0)

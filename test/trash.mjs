@@ -95,6 +95,41 @@ check('restore refuses instead of deleting unrecorded files', !!refused && refus
 check('the stranded file is still there', (await readFile(join(orphanDir, '0001-lost.txt'), 'utf8')) === 'stranded bytes')
 check('purge can still discard it', !!(await purge(orphanId)) && !(await listBatches()).some((b) => b.id === orphanId))
 
+// A crash can land after a few files of one move group were journalled but
+// before the rest were recorded. The manifest is still empty, entriesOf()
+// returns only the journalled entries, and the remaining payload sits in the
+// batch with no record. Only looking for strays when there are zero entries
+// let restore() put the recorded file back and then rm the whole batch —
+// silently deleting the unrecorded payload. A partial batch is still stranded.
+const partialId = 'mw' + Date.now().toString(36).slice(-6) + '-' + Math.random().toString(36).slice(2, 8)
+const partialDir = join(trashRoot(), partialId)
+const recordedOrig = join(work, 'recorded-restore.txt')
+const recordedRel = '0001-recorded.txt'
+const lostRel = '0002-unrecorded.txt'
+await mkdir(partialDir, { recursive: true })
+await writeFile(join(partialDir, 'manifest.json'), JSON.stringify({
+  id: partialId, createdAt: Date.now(), kind: 'quarantine', note: '', plugin: 'dsh-sweeper', entries: [],
+}))
+await writeFile(join(partialDir, 'journal.jsonl'), JSON.stringify({
+  key: null, orig: recordedOrig, rel: recordedRel, size: 8, mtime: Date.now(), tier: null, reasons: [], at: Date.now(),
+}) + '\n')
+await writeFile(join(partialDir, recordedRel), 'recorded')
+await writeFile(join(partialDir, lostRel), 'unrecorded bytes')
+const partialListed = (await listBatches()).find((b) => b.id === partialId)
+check('a batch with a partial journal still reports every payload it holds', !!partialListed && partialListed.count === 2,
+  JSON.stringify(partialListed))
+check('and is marked stranded when one payload has no record', !!partialListed && partialListed.stranded === true)
+let partialRefused = null
+try { await restore(partialId) } catch (err) { partialRefused = err }
+check('restore refuses a partly recorded batch instead of deleting its unrecorded file',
+  !!partialRefused && partialRefused.status === 409, partialRefused && partialRefused.message)
+check('both payloads are left in the batch after the refusal',
+  (await readFile(join(partialDir, recordedRel), 'utf8')) === 'recorded' &&
+  (await readFile(join(partialDir, lostRel), 'utf8')) === 'unrecorded bytes')
+check('the recorded file was not moved back by the refused restore',
+  await stat(recordedOrig).then(() => false).catch(() => true))
+check('purge can still discard the partly recorded batch', !!(await purge(partialId)) && !(await listBatches()).some((b) => b.id === partialId))
+
 // restore vs purge on the same batch: exactly one may win.
 const again = await quarantine([item(fileA, payload.length)], { note: 'race' })
 const id = again.batch.id

@@ -243,7 +243,9 @@ const answerAskBody = answerAskAt > 0 && answerAskEnd > answerAskAt ? client.sli
 ok(answerAskAt > 0 && answerAskEnd > answerAskAt, 'answerAsk is still the one handler for a review question', answerAskAt)
 ok(/load\(false, true\)/.test(answerAskBody), 'answering a review question refreshes the report without discarding the review', answerAskAt)
 ok(!/load\(false\)/.test(answerAskBody), 'answering a review question no longer clears the questions still waiting', answerAskAt)
-ok(/movedBytes: \(r\.movedBytes \|\| 0\) \+ \(\(asked && asked\.size\) \|\| 0\)/.test(answerAskBody), 'the moved stat adds the size of the answered file', answerAskAt)
+ok(/movedBytes: \(r\.movedBytes \|\| 0\) \+ \(Number\.isFinite\(res\.movedBytes\)/.test(answerAskBody), 'the moved stat adds the size the host reports for the answered file', answerAskAt)
+ok(/if \(!\(res\.moved \|\| \[\]\)\.includes\(key\)\)/.test(answerAskBody), 'answering a review question checks the host response before counting the key as moved', answerAskAt)
+ok(/tone: 'warn'/.test(answerAskBody) && /没有文件被移动/.test(answerAskBody), 'a cleanup that moved nothing says so instead of claiming success', answerAskAt)
 ok(/已移入回收站的文件/.test(client.join('\n')) && !/已自动清理/.test(client.join('\n')), 'files moved by a manual answer are not filed under "cleaned automatically"', answerAskAt)
 
 // Moving files from 深度清理, 磁盘清理 or 模型建议 changes more than the trash

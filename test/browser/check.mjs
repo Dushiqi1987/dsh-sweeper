@@ -1830,6 +1830,10 @@ async function openPage(url) {
       const askCards = () => page.evaluate("(() => [...document.querySelectorAll('.sw-card')].filter((c) => c.textContent.includes('模型问：')).map((c) => c.textContent))()")
       let shown = ''
       for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('让模型复核')) break; await wait(100) }
+      // The button text is in the SSR markup before React has attached the
+      // click handler. Clicking in that gap was a rare no-op (then the ten
+      // second review wait timed out); give hydration a beat to finish.
+      await wait(500)
       const ran = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '让模型复核'); if (!b) return 'no button'; b.click(); return 'ok' })()")
       ok(ran === 'ok', 'the review tab offers 让模型复核: ' + ran)
       for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('需要你决定') && shown.includes('late-cache.json')) break; await wait(100) }
@@ -1875,6 +1879,74 @@ async function openPage(url) {
     }
   } else {
     console.log('SKIP: review answer refresh needs Node 21+ (WebSocket)')
+  }
+}
+
+// ── a review cleanup that moved nothing must say so and keep its question ────
+// POST /delete answers 200 even when the file is already gone: quarantine
+// reports it per-file as failed reason "gone" and moved stays []. answerAsk
+// used to ignore the response, delete the ask and count its bytes as moved.
+// ASK_GONE=1 replays that host answer while ASK_KEEP=1 supplies two questions.
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 30
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), ASK_KEEP: '1', ASK_GONE: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('ask-gone replay server did not start')
+      page = await openPage(`http://127.0.0.1:${port}/?mode=tab&tab=review&stop=9000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      const askCards = () => page.evaluate("(() => [...document.querySelectorAll('.sw-card')].filter((c) => c.textContent.includes('模型问：')).map((c) => c.textContent))()")
+      let shown = ''
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('让模型复核')) break; await wait(100) }
+      // The button text is in the SSR markup before React has attached the
+      // click handler. Clicking in that gap was a rare no-op (then the ten
+      // second review wait timed out); give hydration a beat to finish.
+      await wait(500)
+      const ran = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '让模型复核'); if (!b) return 'no button'; b.click(); return 'ok' })()")
+      ok(ran === 'ok', 'the replay page for a gone question offers 让模型复核: ' + ran)
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('需要你决定') && shown.includes('late-cache.json')) break; await wait(100) }
+      let asks = await askCards()
+      ok(Array.isArray(asks) && asks.length === 2, 'two questions wait before the gone answer: ' + (asks && asks.length))
+      const clicked = await page.evaluate(`(() => {
+        const card = [...document.querySelectorAll('.sw-card')].find((c) => c.textContent.includes('模型问：') && c.textContent.includes('graph-restore.ts'))
+        const b = card && [...card.querySelectorAll('button')].find((x) => x.textContent.trim() === '清理')
+        if (!b) return 'no button'
+        b.click()
+        return 'ok'
+      })()`)
+      ok(clicked === 'ok', 'the gone question still offers 清理: ' + clicked)
+      let toast = ''
+      for (let i = 0; i < 80; i++) {
+        toast = String(await page.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()"))
+        if (toast.includes('已移到回收站') || toast.includes('没有文件被移动')) break
+        await wait(100)
+      }
+      ok(toast.includes('没有文件被移动'), 'a review cleanup that moved nothing says so: ' + (toast || 'no toast'))
+      ok(!toast.includes('已移到回收站'), 'and does not claim the gone file moved to the trash: ' + toast)
+      await wait(500)
+      const after = await text()
+      asks = await askCards()
+      ok(Array.isArray(asks) && asks.length === 2 && asks.some((c) => c.includes('graph-restore.ts')),
+        'the question whose file was already gone stays on screen: ' + (asks && asks.length) + ' left')
+      ok(/待你决定\s*2 项/.test(after), 'the review still counts both questions open after the failed cleanup: ' + (after.match(/待你决定[\s\S]{0,16}/) || ['missing'])[0].replace(/\s+/g, ' '))
+      ok(!/已移入回收站\s*1 项/.test(after), 'the failed cleanup is not counted in the moved stat: ' + (after.match(/已移入回收站[\s\S]{0,24}/) || ['missing'])[0].replace(/\s+/g, ' '))
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: review gone answer needs Node 21+ (WebSocket)')
   }
 }
 

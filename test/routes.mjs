@@ -3,7 +3,15 @@
 // missing flag on the real handler was invisible to those checks.
 
 import { EventEmitter } from 'node:events'
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply } from '../lib/index.js'
+
+// This file really moves one proposal file below (to prove it remains usable
+// after a rescan). Keep the batch and any state file in a throwaway DSH home.
+const testHome = mkdtempSync(join(tmpdir(), 'dsh-sweeper-routes-'))
+process.env.DSH_HOME = testHome
 
 let failures = 0
 const check = (name, ok, detail) => {
@@ -28,6 +36,8 @@ const ctx = {
   get(name) {
     if (name === 'webServer') return web
     if (name === 'connection') return undefined
+    if (name === 'sessions') return { list: () => [] }
+    if (name === 'sessionPersistence') return { list: async () => [] }
     if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-model' }) }
     if (name === 'llm') {
       return {
@@ -81,6 +91,33 @@ function post(path, body) {
   })
 }
 
+function get(url) {
+  return new Promise((resolve, reject) => {
+    const handler = routes.get(url.split('?')[0])
+    if (!handler) { reject(new Error('no route ' + url)); return }
+    const req = new EventEmitter()
+    req.method = 'GET'
+    req.url = url
+    req.headers = { host: '127.0.0.1:58030' }
+    let status = 0
+    let text = ''
+    const res = {
+      writableEnded: false,
+      headersSent: false,
+      writeHead(code) { status = code; this.headersSent = true },
+      end(chunk) {
+        if (chunk !== undefined) text += String(chunk)
+        this.writableEnded = true
+        let parsed = null
+        try { parsed = JSON.parse(text) } catch { parsed = null }
+        resolve({ status, body: parsed, text })
+      },
+    }
+    Promise.resolve(handler(req, res)).catch(reject)
+    process.nextTick(() => req.emit('end'))
+  })
+}
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // A thrown fail(409, ..., { stale: true }) must reach the page intact.
@@ -114,6 +151,37 @@ const staleReview = await reviewCall
 check('in-flight review whose report changed returns 409', staleReview.status === 409, staleReview)
 check('in-flight review stale response carries stale:true', staleReview.body && staleReview.body.stale === true, staleReview.body)
 check('review flag is cleared after the stale answer', state.reviewing === false, state.reviewing)
+
+// A model proposal is a file the scan observed outside the rule candidates.
+// After a rescan changes the report the client keeps the old review on screen
+// (with its stale warning); the server must keep the vetted proposal too, or
+// the still-visible cleanup button can only answer "not in the current model
+// proposals". quarantine() re-checks the path/size/mtime again when clicked.
+const hintDir = mkdtempSync(join(tmpdir(), 'dsh-sweeper-hint-'))
+const hintFile = join(hintDir, 'old-hint.tmp')
+writeFileSync(hintFile, 'old hint')
+const hintKey = 'hint-key'
+const hint = { key: hintKey, path: hintFile, size: 8, mtime: statSync(hintFile).mtimeMs, ageDays: 3, bucket: 'sweep' }
+state.extra = { sweep: [hint], optional: [], rejected: [], byKey: new Map([[hintKey, hint]]) }
+state.token = 'before-refresh'
+state.report = {
+  scannedAt: Date.now(),
+  items: [{
+    key: 'old-item', path: 'C:/tmp/other.tmp', name: 'other.tmp', tier: 'safe', kind: 'temp', size: 3,
+    mtime: Date.now(), ageDays: 2, uses: 0, refs: 0, failed: false, reasons: ['tmp'], origin: 'fixture',
+  }],
+  hints: [], unreadable: [], truncated: false,
+  tiers: { safe: { count: 1, bytes: 3 }, unsure: { count: 0, bytes: 0 } },
+}
+const refresh = await get('/plugins/dsh-sweeper/report?refresh=1')
+check('a changed rescan answers 200', refresh.status === 200, refresh.status)
+check('a changed rescan rotates the report token', !!(refresh.body && typeof refresh.body.token === 'string' && refresh.body.token !== 'before-refresh'), refresh.body && refresh.body.token)
+check('a changed rescan keeps the validated model proposals', state.extra.sweep.length === 1 && state.extra.byKey.has(hintKey), { sweep: state.extra.sweep.length, byKey: state.extra.byKey.size })
+const extraDelete = await post('/plugins/dsh-sweeper/delete', { token: refresh.body && refresh.body.token, keys: [hintKey], confirmed: true, extra: true })
+check('a kept model proposal can still be cleaned after the rescan', extraDelete.status === 200 && !!extraDelete.body && (extraDelete.body.moved || []).includes(hintKey) && (extraDelete.body.refused || []).length === 0, extraDelete)
+check('cleaning the kept proposal moves the file it names', !existsSync(hintFile), extraDelete.body)
+rmSync(hintDir, { recursive: true, force: true })
+rmSync(testHome, { recursive: true, force: true })
 
 if (failures > 0) {
   console.log('routes: ' + failures + ' check(s) failed')

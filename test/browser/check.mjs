@@ -159,6 +159,7 @@ try {
   const deepDom = await dumpDom(`http://127.0.0.1:${PORT}/?mode=tab&tab=deep&stop=2000`)
   const deepText = deepDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
   ok(/另有 12 个没发送给模型/.test(deepText), 'the deep row admits the candidates it did not send')
+  ok(/另有 7 条更早的写入记录没纳入/.test(deepText), 'the deep row admits write records the current artifact window could not hold')
   ok(/另有 6 段没有列出/.test(deepText), 'the deep plan says how many conversations it left out')
   ok(/另有 1 个路径读不到，没有检查/.test(deepText), 'a row admits the paths it was not allowed to look at')
   const linkDom = await dumpDom(`http://127.0.0.1:${PORT}/?mode=tab&tab=report&stop=1500`)

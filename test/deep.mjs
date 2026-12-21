@@ -224,6 +224,34 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
   check('describeSession reads a log through the handle', !!info && info.toolCalls === 1, JSON.stringify(info && info.toolCalls))
   check('the read handle is closed afterwards', handles.length === 1 && handles[0].closed === true, 'handles=' + handles.length)
 
+  // The in-memory artifact list is capped, but the tail is what matters: a
+  // newer write has to push out the oldest path instead of being ignored once
+  // 4000 writers have run.
+  const many = [{ type: 'session', id: 'session-capped', time: 1, createdAt: 1 }]
+  const tailDir = fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch')
+  const tailFile = (i) => fsPath.join(tailDir, 's' + i + '.tmp')
+  for (let i = 0; i < 4001; i++) {
+    many.push({ type: 'tool/call', time: i + 2, data: { name: 'write', callId: 'w' + i, arguments: JSON.stringify({ file_path: tailFile(i) }) } })
+  }
+  const manyHandle = { open: async (id) => ({ id, read: async (off) => ({ events: many.slice(off, off + 2000) }), close: async () => {} }) }
+  const cappedInfo = await _internal.describeSession({}, manyHandle, { header: { id: 'session-capped' } })
+  const keptPaths = new Set(cappedInfo.artifacts.map((a) => a.path))
+  check('a session with more than 4000 written paths keeps the most recent ones',
+    cappedInfo.artifacts.length === 4000 && keptPaths.has(tailFile(4000)) && !keptPaths.has(tailFile(0)),
+    'artifacts=' + cappedInfo.artifacts.length + ' first=' + cappedInfo.artifacts[0].path + ' last=' + cappedInfo.artifacts[cappedInfo.artifacts.length - 1].path)
+  check('the overwritten write records are counted', cappedInfo.artifactsDropped === 1, String(cappedInfo.artifactsDropped))
+  const virtualStat = (p) => {
+    const m = /s(\d+)\.tmp$/i.exec(p)
+    return { isFile: () => true, size: 16, mtimeMs: m ? Number(m[1]) : 0 }
+  }
+  const tailCandidates = _internal.candidatesOf(cappedInfo, {}, { stat: virtualStat })
+  check('candidates include the newest tail after the artifact cap, not the first 40 old paths',
+    tailCandidates.length === 40 && tailCandidates.some((c) => /s4000\.tmp$/i.test(c.path)) && !tailCandidates.some((c) => /s0\.tmp$/i.test(c.path)),
+    'n=' + tailCandidates.length + ' last=' + (tailCandidates[tailCandidates.length - 1] || {}).path)
+  check('the digest discloses how many earlier write records did not fit',
+    tailCandidates.dropped === 1 && buildDigest(cappedInfo, tailCandidates, Date.now()).includes('更早的 1 条没有纳入候选'),
+    'dropped=' + tailCandidates.dropped)
+
   const empty = { open: async (id) => ({ id, closed: false, read: async () => ({ events: [] }), close: async () => {} }) }
   const none = await _internal.describeSession({}, empty, { header: { id: 'session-b' } })
   check('a log with no events yields null', none === null)

@@ -228,14 +228,16 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
   // newer write has to push out the oldest path instead of being ignored once
   // 4000 writers have run.
   const many = [{ type: 'session', id: 'session-capped', time: 1, createdAt: 1 }]
+  const tailDir = fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch')
+  const tailFile = (i) => fsPath.join(tailDir, 's' + i + '.tmp')
   for (let i = 0; i < 4001; i++) {
-    many.push({ type: 'tool/call', time: i + 2, data: { name: 'write', callId: 'w' + i, arguments: JSON.stringify({ file_path: 'D:\\x\\.scratch\\s' + i + '.tmp' }) } })
+    many.push({ type: 'tool/call', time: i + 2, data: { name: 'write', callId: 'w' + i, arguments: JSON.stringify({ file_path: tailFile(i) }) } })
   }
   const manyHandle = { open: async (id) => ({ id, read: async (off) => ({ events: many.slice(off, off + 2000) }), close: async () => {} }) }
   const cappedInfo = await _internal.describeSession({}, manyHandle, { header: { id: 'session-capped' } })
   const keptPaths = new Set(cappedInfo.artifacts.map((a) => a.path))
   check('a session with more than 4000 written paths keeps the most recent ones',
-    cappedInfo.artifacts.length === 4000 && keptPaths.has('D:\\x\\.scratch\\s4000.tmp') && !keptPaths.has('D:\\x\\.scratch\\s0.tmp'),
+    cappedInfo.artifacts.length === 4000 && keptPaths.has(tailFile(4000)) && !keptPaths.has(tailFile(0)),
     'artifacts=' + cappedInfo.artifacts.length + ' first=' + cappedInfo.artifacts[0].path + ' last=' + cappedInfo.artifacts[cappedInfo.artifacts.length - 1].path)
   check('the overwritten write records are counted', cappedInfo.artifactsDropped === 1, String(cappedInfo.artifactsDropped))
   const virtualStat = (p) => {

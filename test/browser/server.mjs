@@ -76,6 +76,11 @@ const DEEP_PAGED = process.env.DEEP_PAGED === '1'
 // DEEP_CLEAN=1: like the host, a deep clean moves the named sweep items and
 // forgets them in both the published report and the kept deep pass.
 const DEEP_CLEAN = process.env.DEEP_CLEAN === '1'
+// DEEP_CLEAN_PARTIAL=1 (with DEEP_CLEAN=1): one of the picked sweep files is
+// held open by another program, so the host moves the rest and answers with a
+// per-file failure. The page has to report both outcomes and keep only the
+// failed row ticked so it can be retried.
+const DEEP_CLEAN_PARTIAL = process.env.DEEP_CLEAN_PARTIAL === '1'
 // REPORT_DELETE_DEEP=1: a normal delete from the report tab also forgets the
 // moved rows in the kept deep pass, like the host's forgetPaths. The page only
 // sees the pruned keptJob() if it asks /deep/status again after the move.
@@ -485,13 +490,18 @@ const server = http.createServer(async (req, res) => {
         const job = keptJob()
         const live = job.sweep.concat(job.optional || [])
         const byKey = new Map(live.map((it) => [it.key, it]))
-        const moved = keys.filter((k) => byKey.has(k))
+        const heldKey = DEEP_CLEAN_PARTIAL
+          ? ((job.sweep.find((it) => keys.includes(it.key)) || {}).key || null)
+          : null
+        const moved = keys.filter((k) => byKey.has(k) && k !== heldKey)
         for (const k of moved) PURGED.add(k)
         const bytes = moved.reduce((n, k) => n + (byKey.get(k).size || 0), 0)
         const rest = REPORT.items.filter((it) => !PURGED.has(it.key) && !PURGED.has(it.path))
         return json(res, 200, {
           batch: moved.length ? { id: 'mreplay7-777777', count: moved.length, bytes } : null,
-          moved, movedBytes: bytes, failed: [], refused: [],
+          moved, movedBytes: bytes,
+          failed: heldKey ? [{ path: byKey.get(heldKey).path, reason: 'the file is still open by another program' }] : [],
+          refused: [],
           tiers: askTiers(rest), items: rest.length, deep: keptJob(),
         })
       }

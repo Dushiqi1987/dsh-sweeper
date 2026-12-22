@@ -2280,6 +2280,74 @@ async function openPage(url) {
   }
 }
 
+// ── a partially failed deep clean must not look like a green success ────────
+// DEEP_CLEAN_PARTIAL=1 replays one sweep file being held open while the other
+// two go to the recycle bin. The old deep cleanup reported only the moved
+// files as a green success, hid the skipped row's reason, and unticked every
+// row including the one that was still there and needs a retry.
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 35
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), KEEP_JOB: '1', DEEP_CLEAN: '1', DEEP_CLEAN_PARTIAL: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('deep clean partial replay server did not start')
+      page = await openPage(`http://127.0.0.1:${port}/?mode=tab&tab=deep&keepJob=1&stop=9000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      let shown = ''
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('本次分析') && shown.includes('全部清理')) break; await wait(100) }
+      ok(shown.includes('全部清理') && shown.includes('launch-p4b.ps1') && shown.includes('probe.sh'), 'the partial-deep-clean replay starts with the three sweep rows')
+      const picked = await page.evaluate("(() => { const x = [...document.querySelectorAll('input[type=checkbox]')].find((c) => String(c.getAttribute('aria-label') || '').startsWith('全选 ')); if (!x) return 'no select-all'; x.click(); return 'ok' })()")
+      ok(picked === 'ok', 'the deep sweep can be selected for a partial cleanup: ' + picked)
+      for (let i = 0; i < 40; i++) { shown = await text(); if (shown.includes('已选 3 项')) break; await wait(100) }
+      ok(shown.includes('已选 3 项'), 'ticking all three sweep rows shows the deep selection strip: ' + (shown.match(/已选[^\n]*/) || ['missing'])[0])
+      const opened = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站' && !x.disabled); if (!b) return 'no button'; b.click(); return 'ok' })()")
+      ok(opened === 'ok', 'the deep selection opens its confirmation: ' + opened)
+      for (let i = 0; i < 40; i++) { if (await page.evaluate("!!document.querySelector('[role=dialog]')")) break; await wait(100) }
+      const confirmed = await page.evaluate(`(() => {
+        const d = document.querySelector('[role=dialog]')
+        const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站')
+        if (!b) return 'no confirm'
+        b.click()
+        return 'ok'
+      })()`)
+      ok(confirmed === 'ok', 'the partial deep-clean confirmation can be accepted: ' + confirmed)
+      let ui = null
+      for (let i = 0; i < 100; i++) {
+        ui = await page.evaluate(`(() => { const t = document.querySelector('.sw-toast'); return { toast: t ? t.textContent : '', tone: t ? getComputedStyle(t).borderLeftColor : '', body: document.body.innerText, checked: [...document.querySelectorAll('input[type=checkbox]')].filter((c) => c.checked && String(c.getAttribute('aria-label') || '').startsWith('选择 ')).map((c) => String(c.getAttribute('aria-label') || '')) } })()`)
+        if (ui.toast.includes('已移到回收站') || ui.toast.includes('没有文件被移动')) break
+        await wait(100)
+      }
+      ok(ui.toast.includes('已移到回收站：2 个文件') && ui.toast.includes('1 个跳过'),
+        'a partially failed deep clean reports the moved files and the skipped one: ' + (ui.toast || 'no toast'))
+      ok(ui.toast.includes('还有程序在用这个文件'),
+        'a partially failed deep clean names why the skipped row stayed: ' + (ui.toast || 'no toast'))
+      ok(ui.tone !== 'rgb(63, 185, 80)' && ui.tone !== '',
+        'a partially failed deep clean uses the warning tone, not the success green: ' + ui.tone)
+      ok(ui.checked.length === 1 && ui.checked[0].endsWith('launch-p4b.ps1'),
+        'only the deep-clean row that failed its move stays selected for a retry: ' + (ui.checked.join(' | ') || 'none selected'))
+      ok(ui.body.includes('已选 1 项'), 'the deep selection strip still counts the failed row: ' + (ui.body.match(/已选[^\n]*/) || ['missing'])[0])
+      ok(ui.body.includes('launch-p4b.ps1') && !/probe\.sh|start-p4b-mock\.ps1/.test(ui.body),
+        'the deep list keeps the failed row and drops the two that moved: ' + (ui.body.match(/launch-p4b\.ps1|probe\.sh|start-p4b-mock\.ps1/g) || ['none']).join(', '))
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: partial deep clean needs Node 21+ (WebSocket)')
+  }
+}
+
 
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')

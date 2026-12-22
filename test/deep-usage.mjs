@@ -62,6 +62,7 @@ const llm = {
       async *stream() {
         if (turn.usage) yield chunkUsage(turn.usage[0], turn.usage[1])
         if (turn.fail) throw new Error(turn.fail)
+        if (turn.tool) yield { type: 'block-end', block: { type: 'tool-call', id: turn.id || 'call-x', name: 'list_dir', arguments: JSON.stringify({ path: turn.tool }) } }
         if (turn.text) yield { type: 'text-delta', text: turn.text }
         yield { type: 'finish', reason: { kind: 'stop' } }
       },
@@ -163,6 +164,35 @@ try {
   check('both failed attempts leave the conversation failed', !!second && second.totals.failed === 1 && second.sessions[0].status === 'failed', second && second.sessions[0])
   check('a failed conversation keeps the tokens it spent', !!second && second.sessions[0].usage && second.sessions[0].usage.inputTokens === 140 && second.sessions[0].usage.outputTokens === 25, second && second.sessions[0].usage)
   check('the pass total includes tokens from a failed conversation', !!second && second.totals.tokens.input === 140 && second.totals.tokens.output === 25, second && second.totals.tokens)
+  check('a failed conversation keeps the tool turn it used', !!second && second.sessions[0].turns === 1, second && second.sessions[0].turns)
+
+  // The tool loop can spend its whole turn budget without giving an answer.
+  // It then falls back to the single prompt. The six tool turns still happened
+  // and must be on the same bill as the fallback.
+  script = [
+    ...Array.from({ length: 6 }, (_, i) => ({ usage: [100, 10], tool: workDir, id: 'c' + i })),
+    { usage: [50, 5], text: 'S i1 | old artifact' },
+  ]
+  const budget = await post('/plugins/dsh-sweeper/deep/start', { token: 'T', consent: true, maxSessions: 1, concurrency: 1 })
+  check('a pass whose tool loop runs out of turns can start', budget.status === 202 && !!budget.body.jobId, budget.body)
+  const third = await settle()
+  check('the answer still finishes through the fallback after the turn cap', !!third && third.sessions[0].status === 'done', third && third.sessions[0])
+  check('the fallback bill includes all six tool-loop turns', !!third && third.sessions[0].usage && third.sessions[0].usage.inputTokens === 650 && third.sessions[0].usage.outputTokens === 65, third && third.sessions[0].usage)
+  check('the answer records the tool turns it actually used', !!third && third.sessions[0].calls === 6 && third.sessions[0].turns === 6, third && third.sessions[0])
+  check('the pass total includes the budget-exhausted turns', !!third && third.totals.tokens.input === 650 && third.totals.tokens.output === 65, third && third.totals.tokens)
+
+  // If the fallback also fails, the six turns already spent must still show
+  // on the failed row (not just on the success path).
+  script = [
+    ...Array.from({ length: 6 }, (_, i) => ({ usage: [100, 10], tool: workDir, id: 'd' + i })),
+    { usage: [50, 5], fail: 'the single prompt failed after the turn cap' },
+  ]
+  const failedBudget = await post('/plugins/dsh-sweeper/deep/start', { token: 'T', consent: true, maxSessions: 1, concurrency: 1 })
+  check('a pass whose turn cap is followed by a failed fallback can start', failedBudget.status === 202 && !!failedBudget.body.jobId, failedBudget.body)
+  const fourth = await settle()
+  check('the row fails but keeps the whole bill after a failed fallback', !!fourth && fourth.sessions[0].status === 'failed' && fourth.sessions[0].usage && fourth.sessions[0].usage.inputTokens === 650 && fourth.sessions[0].usage.outputTokens === 65, fourth && fourth.sessions[0])
+  check('the failed row records the six tool turns it used', !!fourth && fourth.sessions[0].turns === 6 && fourth.sessions[0].calls === 6, fourth && fourth.sessions[0])
+  check('the pass total keeps the budget-exhausted turns after failure', !!fourth && fourth.totals.tokens.input === 650 && fourth.totals.tokens.output === 65, fourth && fourth.totals.tokens)
 } finally {
   rmSync(testHome, { recursive: true, force: true })
   rmSync(workDir, { recursive: true, force: true })

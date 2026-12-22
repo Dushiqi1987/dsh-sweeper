@@ -1342,6 +1342,18 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - CI 首轮（PR #143，Linux 三个 node 任务）在 `test/deep.mjs` 红了一条：新测试把写死 Windows 路径的 `D:\x\.scratch\sN.tmp` 交给 `candidatesOf()`，在 POSIX 上 `normKey()` 不把它当作 `.scratch` 候选，`n=0`。这是测试数据不跨平台，不是产物逻辑；改用 `fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch', 'sN.tmp')` 构造这台机器原生路径后本地 `deep pass OK`，其余断言不变，再推一次看 CI 转绿。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 工具循环用尽六轮预算才回落时，前六次调用的 tokens 与工具轮数从账单消失（2026-12-23）
+
+- 现象：深度清理的带工具循环把 6 轮预算用完后仍没有给出 S/O/K 判定，`runDeep` 会回落到单条提示词。上一轮已经让「中途抛错」的情形把 `usage` 计数带上，但「预算用尽」这个分支抛出的是一个不带 `usage` 的新错误：`spent` 为空，回落成功后行里只有单提示词那次（实际 50/5），`turns`/`calls` 为 0，`totals.tokens {input:50,output:5}`；回落也失败时同样只显示 50/5。前面 6 次已经发生的调用（每次 100/10，共 600/60）从账单和工具轮数里消失了，页面把花过的钱报少。
+- 原因：`lib/deep.js` 的 `runDeep` 在 `!audited.finished && decided === 0` 时执行 `throw new Error('the model used its tool budget without answering')`，没有把 `audited.usage`、`audited.turns`、`audited.calls` 附在错误上；之后的 `catch (err)` 只认 `err.usage`，记不到 `spentTurns`/`spentCalls`；成功回落返回 `{...single, ok:true, usage, fallback:true}` 没有 `turns/calls`；失败合并出 `failure.usage` 后也没有附 `turns/calls`。
+- 修复：`lib/deep.js` 的预算耗尽错误附上 `err.usage = audited.usage || null`、`err.turns = audited.turns || 0`、`err.calls = audited.calls || 0`；`spent` 同时记下 `spentTurns`/`spentCalls`；成功回落返回 `turns: spentTurns, calls: spentCalls`；回落也失败时把两者附在最终 `failure` 上，让 `runPool` → `onResult` 的失败行也能显示工具轮数和完整用量。
+- 先红（只改 `test/deep-usage.mjs`，未改 `lib/deep.js`）：新增脚本让工具循环连续 6 轮调用 `list_dir`（每次 usage 100/10），然后回落 `{usage:[50,5], text:'S i1 | old artifact'}`。`node test/deep-usage.mjs` exit 1，3 条失败：`the fallback bill includes all six tool-loop turns {"inputTokens":50,"outputTokens":5,...}`、`the answer records the tool turns it actually used {... "turns":0,"calls":0,"usage":50/5}`、`the pass total includes the budget-exhausted turns {"input":50,"output":5}`。
+- 修后（Node 24）：`deep-usage OK`，断言行 `usage 650/65`、`turns 6`、`calls 6`、`totals.tokens {input:650,output:65}`；再补「预算耗尽 + 回落也失败」脚本（6×100/10 加 50/5 失败），断言失败行 `usage 650/65`、`turns 6`、`calls 6`、`totals.tokens` 同样为 650/65，同时断言第一次「工具循环失败」的会话保留 `turns 1`。共 19 条断言。Node 14.21.3 也 `deep-usage OK`。
+- 反向验证：`git diff -- lib/deep.js` 存入 `..\.tmp\deep_budget.patch` 后 `git checkout -- lib/deep.js`（保留新测试）→ `deep-usage` exit 1，**7 条失败**：`a failed conversation keeps the tool turn it used 0`、`the fallback bill includes all six tool-loop turns`、`the answer records the tool turns it actually used`、`the pass total includes the budget-exhausted turns`、`the row fails but keeps the whole bill after a failed fallback`、`the failed row records the six tool turns it used`、`the pass total keeps the budget-exhausted turns after failure`。`git apply ..\.tmp\deep_budget.patch` 后重新跑 → `deep-usage OK`、exit 0。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`；`node test/messages.mjs` → `messages pass OK`；`node scripts/selfcheck.mjs` → `self-check OK`；23 个 `test/*.mjs` 全部 exit 0；Node 24 浏览器 `test/browser/check.mjs` → **268 PASS / 0 FAIL**、`tab regression check OK`、exit 0。
+- 本轮改动文件：`lib/deep.js`、`test/deep-usage.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录。
+
 ## 深度规划途中磁盘变了，旧计划仍被当成新计划缓存并拿去启动（2026-12-22）
 
 - 现象：`/deep/plan` 与 `/deep/start` 都要先 `await planDeep(...)`（读会话日志、逐段 `stat()` 候选文件），再决定是否把结果写进 `deepPlan` 缓存。如果规划期间发生清理或重扫，`noteDiskChanged()` 已经把 `deepPlanAt` 归零，但 await 返回后路由仍无条件 `deepPlan = plan; deepPlanAt = Date.now()`，把按旧盘算出的计划重新标成 fresh。之后 `/deep/plan` 会命中这份缓存（`cached: true`），`/deep/start` 也可能按它把已移走文件所在的会话送进付费模型调用。

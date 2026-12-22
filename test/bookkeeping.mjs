@@ -285,7 +285,11 @@ const doDeepCleanAt = client.findIndex((l) => /const doDeepClean = async \(\) =>
 const doDeepCleanEnd = doDeepCleanAt > 0 ? client.findIndex((l, i) => i > doDeepCleanAt && /const exportJSON = \(\) => \{/.test(l)) : -1
 const doDeepCleanBody = doDeepCleanAt > 0 && doDeepCleanEnd > doDeepCleanAt ? client.slice(doDeepCleanAt, doDeepCleanEnd).join('\n') : ''
 ok(doDeepCleanAt > 0 && doDeepCleanEnd > doDeepCleanAt, 'doDeepClean is still the one handler for deep-pass moves', doDeepCleanAt)
-ok(/if \(n > 0\) refreshAfterMove\(false\)/.test(doDeepCleanBody), 'a successful deep clean refreshes the report instead of leaving moved rows on it', doDeepCleanAt)
+ok(/if \(moved > 0\) refreshAfterMove\(false\)/.test(doDeepCleanBody), 'a successful deep clean refreshes the report instead of leaving moved rows on it', doDeepCleanAt)
+ok(/const gone = new Set\(res\.moved \|\| \[\]\)/.test(doDeepCleanBody) && /!gone\.has\(k\)/.test(doDeepCleanBody),
+  'a deep clean unticks only the rows whose move succeeded, keeping failed rows ready to retry', doDeepCleanAt)
+ok(/const failed = \(res\.failed \|\| \[\]\)\.length/.test(doDeepCleanBody) && /个跳过/.test(doDeepCleanBody),
+  'a deep clean reads the per-file failures and reports the skipped rows', doDeepCleanAt)
 
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')

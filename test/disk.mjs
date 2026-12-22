@@ -181,6 +181,18 @@ const check = (name, ok, detail) => {
   check('windows folder is refused', guarded.warnings.some((w) => /system folder/.test(w.reason)))
   check('dsh folder is refused', guarded.warnings.some((w) => /belongs to DSH/.test(w.reason)))
   check('refused roots produce no rows', guarded.rows.length === 0)
+  // A drive root is still the whole drive when the user picked it through the
+  // folder picker and it arrived as "C:\" or "C:/". The guard used to compare
+  // the raw trailing-separator spelling against /^[a-z]:$/, so those two
+  // slipped through and the walk went on into Program Files and Windows.
+  if (sep === '\\') {
+    for (const bad of ['C:\\', 'C:/', 'c:\\\\']) {
+      const wholeDrive = await scanRoots([bad], { maxEntries: 4, maxDepth: 1 })
+      check('the whole drive is refused even when written as ' + JSON.stringify(bad),
+        wholeDrive.rows.length === 0 && wholeDrive.warnings.some((w) => /whole drive/.test(w.reason)),
+        JSON.stringify({ rows: wholeDrive.rows.length, warnings: wholeDrive.warnings }))
+    }
+  }
   const split = splitRoots([join(ROOT, 'a'), join(ROOT, 'b'), join(ROOT, 'c'), join(ROOT, 'd'), join(ROOT, 'e')])
   check('a scan takes four folders and names the rest', split.take.length === 4 && split.extra.length === 1 && /e$/.test(split.extra[0]))
   await rm(root, { recursive: true, force: true })

@@ -1342,6 +1342,16 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - CI 首轮（PR #143，Linux 三个 node 任务）在 `test/deep.mjs` 红了一条：新测试把写死 Windows 路径的 `D:\x\.scratch\sN.tmp` 交给 `candidatesOf()`，在 POSIX 上 `normKey()` 不把它当作 `.scratch` 候选，`n=0`。这是测试数据不跨平台，不是产物逻辑；改用 `fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch', 'sN.tmp')` 构造这台机器原生路径后本地 `deep pass OK`，其余断言不变，再推一次看 CI 转绿。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 带尾分隔符的盘根绕过了整盘保护，会列出系统盘里的文件（2026-12-22）
+
+- 现象：磁盘清理的根目录来自文件夹选择器或手填输入，常见写法是 `C:\` 或 `C:/`。`refusedRoot()` 拿 `tidyPath()` 的结果（保留尾分隔符）去比 `/^[a-z]:$/`，只有 `C:` 能匹配；带尾斜杠的盘根被当成普通目录放行。`scanRoots(['C:\\'], …)` 不返回 “whole drive” 警告，反而返回真实候选（如 `C:\Bin\AFCtrl.dll`、`C:\Program Files\…` 下的文件）；这些路径的父级不是被 `PROTECTED` 拒绝的那个子目录，因此 `rejectionReason()` 也不拒绝，`/disk/delete` 会真的把它们移进回收站。
+- 原因：整盘判断比较的是原样拼写而不是归一化路径；`tidyPath('C:\\')` 仍是 `C:\`，`tidyPath('C:/')` 变成 `C:\`，`normKey()` 则会把它们都折成 `c:\`。另外 `C:\Windows` 会被拒绝，但它的父目录 `C:\` 本身不在 `isInside('c:\\', 'c:\\windows')` 里，一旦盘根漏过就没有第二道拦截。
+- 修复：`lib/disk.js` 的 `refusedRoot()` 在原来的 `C:` 判断之外增加 `/^[a-z]:\\$/i.test(normKey(t) || '')`，带任意尾斜杠写法的盘根都会返回 `a whole drive is not a cleanup target`，不产生任何候选行。
+- 回归测试（`test/disk.mjs`，Windows 下新增 3 条）：分别以 `C:\`、`C:/`、`c:\\` 调用 `scanRoots(…, { maxEntries: 4, maxDepth: 1 })`，断言 `rows.length === 0` 且警告含 `whole drive`。修前：`exit=1`，3 条 `✗ the whole drive is refused even when written as …`，每次 `{"rows":4,"warnings":[{"reason":"skipped hidden folders",…}]}`；修后：`exit=0`、`disk OK`。正常临时目录的既有断言仍然通过，未被误伤。
+- 反向验证：把修好的 `lib/disk.js` 复制到 `..\.tmp\disk-root-fix.green.js`，`git checkout -- lib/disk.js`（保留新测试）→ 同样 3 条 FAIL、`exit=1`；复制回来后 `exit=0`、`disk OK`。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (10 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，21 个 `test/*.mjs` 全部 exit 0；Node 24 跑 `test/browser/check.mjs` → **249 PASS / 0 FAIL**、`tab regression check OK`。本轮改动文件：`lib/disk.js`、`test/disk.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（本轮未改客户端或宿主路由）。
+
 ## 连点两次「开始深度分析」会同时跑两轮，第一轮既看不见也停不了（2026-12-22）
 
 - 现象：深度清理需要先读会话日志做预演，再 `deepJob = job` 发布任务。`/deep/start` 只在入口检查 `deepJob.state === 'running'`；两个几乎同时到达的请求都在预演等待期间看到旧状态，于是都返回 202、各建一个 job、各调一次模型。`/deep/status` 只返回后写入的那个 job，`/deep/cancel` 也只能停后一个；前一个任务继续消耗 token，在页面上完全不可见。

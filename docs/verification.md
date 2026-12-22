@@ -1342,6 +1342,16 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - CI 首轮（PR #143，Linux 三个 node 任务）在 `test/deep.mjs` 红了一条：新测试把写死 Windows 路径的 `D:\x\.scratch\sN.tmp` 交给 `candidatesOf()`，在 POSIX 上 `normKey()` 不把它当作 `.scratch` 候选，`n=0`。这是测试数据不跨平台，不是产物逻辑；改用 `fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch', 'sN.tmp')` 构造这台机器原生路径后本地 `deep pass OK`，其余断言不变，再推一次看 CI 转绿。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 深度清理校验只核对「大小没变」，同长度改写仍被当成原文件（2026-12-23）
+
+- 现象：深度清理的预演候选本来就带着 `mtime`（`candidatesOf()` 在 `lib/deep.js:309` 写入 `mtime: st.mtimeMs`），但模型答完后的 `vetDeepResult()` 只把 `st.size` 和候选的 `size` 比。一个文件被改写成同样字节数（比如脚本里 `aaaa` 改成 `bbbb`）时 `size` 没变，旧判定照样通过校验并出现在可以清理的结果里——模型评价的是改写前的文件。
+- 修复：`lib/deep.js` 的 `vetDeepResult()` 在查完大小后同时检查 `Number.isFinite(c.mtime) && Number.isFinite(st.mtimeMs) && st.mtimeMs !== c.mtime`，不同就按同一个原因 `the file changed after the deep plan` 拒绝，不再进入 `sweep` / `optional`。旧测试夹具没有带 `mtime` 的候选仍按原样工作，不会把 `undefined` 误判成变化；生产路径里 `candidatesOf()` 的候选一定带 `mtime`。普通模型复核的 `checkProposal()` 早就在比 mtime（±2s），这次是深度清理这条漏了。
+- 回归测试：`test/deep.mjs` 的 `vetDeepResult` 块新增两个文件 `same-size.md`（不动）与 `rewritten-same-size.mjs`（写入 `aaaa` 后把 mtime 调远，再改写成同长度 `bbbb` 并把 mtime 再调远，避免依赖计时器分辨率）。候选快照用 `statSync` 取 `mtimeMs` 通过 `candFixture` 的 extra 带入。断言未变的文件仍能通过校验、同长度改写则进入 `rejected`（原因 `the file changed after the deep plan`）且不在 `sweep` / `optional` 里。
+- 先红：Node 24 `node test/deep.mjs` → exit 1，两条失败：`an unchanged file still passes vetting by its saved mtime`（两个文件都在 sweep 里）与 `a same-size rewrite is rejected because its mtime changed`（`rejected` 为空）。修复后 `deep pass OK`、exit 0。
+- 反向验证：把修好的 `lib/deep.js` 备份到 `..\.tmp\deep_mtime_fixed.js` 后 `git checkout -- lib/deep.js`（保留新测试）→ `exit=1`，同样两条失败；恢复备份后 `deep pass OK`。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，23 个 `test/*.mjs` 全部 exit 0；Node 24 浏览器回放 **268 PASS / 0 FAIL**、`tab regression check OK`、exit 0。本轮改动文件：`lib/deep.js`、`test/deep.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
 ## 复核等模型建议校验时被重扫，旧报告的建议仍被装进新列表（2026-12-23）
 
 - 现象：模型复核答完后，宿主在 `vetProposals(...)` 里异步校验模型提出的文件建议（`checkProposal` 会 `await gitTracked(...)`）；如果另一处扫描在这段等待中换掉了报告和令牌，旧复核恢复后仍然写入 `state.extra`，并继续用旧报告的 `plan.auto` 去移文件，返回 200。页面看到的建议属于已经被替换掉的列表。

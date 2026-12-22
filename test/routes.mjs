@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../lib/index.js'
+import { _internal as scanInternal } from '../lib/scan.js'
 
 // This file really moves one proposal file below (to prove it remains usable
 // after a rescan). Keep the batch and any state file in a throwaway DSH home.
@@ -23,6 +24,7 @@ const check = (name, ok, detail) => {
 const routes = new Map()
 let releaseReview = null
 const reviewGate = new Promise((resolve) => { releaseReview = resolve })
+let reviewReply = 'K i1'
 const web = {
   register(def) {
     routes.set(def.path, def.handler)
@@ -46,7 +48,7 @@ const ctx = {
             config: {},
             stream: async function* () {
               await reviewGate
-              yield { type: 'text-delta', text: 'K i1' }
+              yield { type: 'text-delta', text: reviewReply }
             },
           }
         },
@@ -151,6 +153,36 @@ const staleReview = await reviewCall
 check('in-flight review whose report changed returns 409', staleReview.status === 409, staleReview)
 check('in-flight review stale response carries stale:true', staleReview.body && staleReview.body.stale === true, staleReview.body)
 check('review flag is cleared after the stale answer', state.reviewing === false, state.reviewing)
+
+// A rescan can also land after the model answered but while the proposed
+// files are being vetted: gitTracked() is async. That window must reject the
+// whole review too, not install proposals made against the replaced report.
+const vetDir = mkdtempSync(join(tmpdir(), 'dsh-sweeper-vet-'))
+const vetFile = join(vetDir, 'from-review.tmp')
+writeFileSync(vetFile, 'vet me')
+const vetHint = { key: 'vet-key', path: vetFile, size: 6, mtime: statSync(vetFile).mtimeMs, ageDays: 2, bucket: 'sweep' }
+state.token = 'vet-token'
+state.report = { scannedAt: Date.now(), items: [], hints: [vetHint], tiers: { safe: { count: 0, bytes: 0 }, unsure: { count: 0, bytes: 0 } } }
+const vetSentinel = { sweep: [], optional: [], rejected: [], byKey: new Map() }
+state.extra = vetSentinel
+let releaseVet = null
+const vetGate = new Promise((resolve) => { releaseVet = resolve })
+let vetStarted = false
+const originalGitTracked = scanInternal.gitTracked
+scanInternal.gitTracked = async () => { vetStarted = true; await vetGate; return false }
+reviewReply = 'A x1'
+const vetCall = post('/plugins/dsh-sweeper/review', { token: 'vet-token', autoDelete: false })
+for (let i = 0; i < 400 && !vetStarted; i++) await wait(5)
+check('the proposal check is reached in flight', vetStarted === true)
+state.token = 'vet-new-token'
+releaseVet()
+const lateVet = await vetCall
+scanInternal.gitTracked = originalGitTracked
+check('a review whose report changed while vetting returns 409', lateVet.status === 409, lateVet)
+check('the late-vetting rejection carries stale:true', lateVet.body && lateVet.body.stale === true, lateVet.body)
+check('the late-vetting rejection does not install the old proposals', state.extra === vetSentinel && state.extra.sweep.length === 0, { sweep: state.extra.sweep.length })
+check('the review flag is cleared after the late-vetting answer', state.reviewing === false, state.reviewing)
+rmSync(vetDir, { recursive: true, force: true })
 
 // A model proposal is a file the scan observed outside the rule candidates.
 // After a rescan changes the report the client keeps the old review on screen

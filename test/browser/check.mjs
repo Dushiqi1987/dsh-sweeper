@@ -2349,6 +2349,103 @@ async function openPage(url) {
 }
 
 
+// ── a purge answered 404 by another tab must refresh the kept tabs too ───────
+// PURGE_GONE=1 with PURGE_REPORT=single: the click reaches the host after
+// another tab has already permanently deleted this batch. The warning says
+// "正在刷新", so the report and any kept deep pass must actually be re-read;
+// the old branch only called loadTrash().
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 36
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), PURGE_REPORT: 'single', PURGE_GONE: '1', KEEP_JOB: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('purge gone replay server did not start on ' + port)
+      page = await openPage(`http://127.0.0.1:${port}/?mode=tab&tab=trash&keepJob=1&stop=9000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      const log = async () => (await (await fetch(`http://127.0.0.1:${port}/__log`)).json())
+      let shown = ''
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('mreplay1-aaaaaa') && shown.includes('彻底删除')) break; await wait(100) }
+      ok(shown.includes('mreplay1-aaaaaa'), 'the already-purged replay starts with the batch still shown in the trash')
+      const before = await log()
+      const clicked = await page.evaluate(`(() => {
+        const card = [...document.querySelectorAll('.sw-card')].find((c) => c.innerText.includes('mreplay1-aaaaaa'))
+        const b = card && [...card.querySelectorAll('button')].find((x) => x.textContent.trim() === '彻底删除')
+        if (!b) return 'no button'
+        b.click()
+        return 'ok'
+      })()`)
+      ok(clicked === 'ok', 'the vanished batch still offers its purge button: ' + clicked)
+      for (let i = 0; i < 30; i++) {
+        if (await page.evaluate("!!document.querySelector('[role=dialog]')")) break
+        await wait(100)
+      }
+      await page.evaluate(`(() => {
+        const d = document.querySelector('[role=dialog]')
+        const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '永久删除')
+        if (b) b.click()
+        return 'ok'
+      })()`)
+      let toast = ''
+      for (let i = 0; i < 80; i++) {
+        toast = String(await page.evaluate("(() => { const t = document.querySelector('.sw-toast'); return t ? t.textContent : '' })()"))
+        if (toast.includes('已经不在回收站里了')) break
+        await wait(100)
+      }
+      ok(toast.includes('这一批已经不在回收站里了，正在刷新。'), 'an already-purged batch closes its dialog and promises a refresh: ' + (toast || 'no toast'))
+      let after = before
+      for (let i = 0; i < 60; i++) {
+        after = await log()
+        if (after.report > before.report) break
+        await wait(100)
+      }
+      ok(after.report > before.report, 'a 404 purge asks for a fresh report after promising one: /report ' + before.report + ' → ' + after.report)
+      await page.evaluate(`(() => {
+        const b = [...document.querySelectorAll('[role=tab]')].find((x) => x.textContent.includes('扫描结果'))
+        if (b) b.click()
+        return 'ok'
+      })()`)
+      let reportText = ''
+      for (let i = 0; i < 60; i++) {
+        reportText = await text()
+        if (reportText.includes('graph-restore.ts') && !reportText.includes('launch-p4b.ps1')) break
+        await wait(100)
+      }
+      ok(!reportText.includes('launch-p4b.ps1') && !reportText.includes('probe.sh'), 'after a 404 purge the report tab no longer offers files another tab deleted: ' + (reportText.match(/launch-p4b\.ps1|probe\.sh/g) || ['clean']).join(', '))
+      ok(reportText.includes('graph-restore.ts'), 'the surviving unsure row is still listed in the report after the 404 refresh')
+      await page.evaluate(`(() => {
+        const b = [...document.querySelectorAll('[role=tab]')].find((x) => x.textContent.includes('深度清理'))
+        if (b) b.click()
+        return 'ok'
+      })()`)
+      let deepText = ''
+      for (let i = 0; i < 60; i++) {
+        deepText = await text()
+        if (deepText.includes('start-p4b-mock.ps1') && !/launch-p4b\.ps1|probe\.sh/.test(deepText)) break
+        await wait(100)
+      }
+      ok(deepText.includes('start-p4b-mock.ps1'), 'the kept deep pass still offers the sweep row that was not moved: ' + (deepText.match(/start-p4b-mock\.ps1/) || ['missing'])[0])
+      ok(!/launch-p4b\.ps1|probe\.sh/.test(deepText), 'after a 404 purge the kept deep pass no longer offers files another tab deleted: ' + (deepText.match(/launch-p4b\.ps1|probe\.sh/g) || ['none']).join(', '))
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: 404 purge refresh needs Node 21+ (WebSocket)')
+  }
+}
+
+
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')
   process.exit(1)

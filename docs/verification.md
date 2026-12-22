@@ -1342,6 +1342,18 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - CI 首轮（PR #143，Linux 三个 node 任务）在 `test/deep.mjs` 红了一条：新测试把写死 Windows 路径的 `D:\x\.scratch\sN.tmp` 交给 `candidatesOf()`，在 POSIX 上 `normKey()` 不把它当作 `.scratch` 候选，`n=0`。这是测试数据不跨平台，不是产物逻辑；改用 `fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch', 'sN.tmp')` 构造这台机器原生路径后本地 `deep pass OK`，其余断言不变，再推一次看 CI 转绿。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 复核等模型建议校验时被重扫，旧报告的建议仍被装进新列表（2026-12-23）
+
+- 现象：模型复核答完后，宿主在 `vetProposals(...)` 里异步校验模型提出的文件建议（`checkProposal` 会 `await gitTracked(...)`）；如果另一处扫描在这段等待中换掉了报告和令牌，旧复核恢复后仍然写入 `state.extra`，并继续用旧报告的 `plan.auto` 去移文件，返回 200。页面看到的建议属于已经被替换掉的列表。
+- 原因：`/review` 在 `await review(...)` 后检查了 `state.token !== tokenAt`，但 `const veto = await vetProposals(out.proposals || {}, report)` 返回后没有再检查；后续的 `state.extra = ...` 与自动清理分支直接使用了旧报告的结果。
+- 修复：`lib/index.js` 在 `await vetProposals(...)` 之后再次检查令牌；变了就 `sendJSON(res, 409, { error: 'the report changed while the model was checking its proposals; nothing was moved — rescan and try again', stale: true })` 并返回。此时尚未安装 `state.extra`，也没有调用 `quarantine`。
+- 测试：`test/routes.mjs` 新增异步关卡：桩掉 `scan._internal.gitTracked` 让它停在 promise 上，`llm` 回 `A x1` 产生一条 `sweep` 建议，确认进入 `vetProposals` 后把 `state.token` 换掉再放行。断言响应 409 且带 `stale:true`、没有安装这轮旧建议（`state.extra` 哨兵保持不变）、`state.reviewing` 已复位。
+- 先红：Node 24 `node test/routes.mjs` → exit 1、**3 条失败**（`a review whose report changed while vetting returns 409` 实际 200、`the late-vetting rejection carries stale:true`、`the late-vetting rejection does not install the old proposals`）。修后 `routes OK`、exit 0。
+- 反向验证：把修好的 `lib/index.js` 备份到 `..\.tmp\index_vetfix.js` 后 `git checkout -- lib/index.js`（保留新测试）→ exit 1、**3 条失败**；恢复备份后 `routes OK`。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，23 个 `test/*.mjs` 全部 exit 0；Node 24 浏览器回放 **268 PASS / 0 FAIL**、`tab regression check OK`、exit 0。
+- 本轮改动文件：`lib/index.js`、`test/routes.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
 ## 工具循环用尽六轮预算才回落时，前六次调用的 tokens 与工具轮数从账单消失（2026-12-23）
 
 - 现象：深度清理的带工具循环把 6 轮预算用完后仍没有给出 S/O/K 判定，`runDeep` 会回落到单条提示词。上一轮已经让「中途抛错」的情形把 `usage` 计数带上，但「预算用尽」这个分支抛出的是一个不带 `usage` 的新错误：`spent` 为空，回落成功后行里只有单提示词那次（实际 50/5），`turns`/`calls` 为 0，`totals.tokens {input:50,output:5}`；回落也失败时同样只显示 50/5。前面 6 次已经发生的调用（每次 100/10，共 600/60）从账单和工具轮数里消失了，页面把花过的钱报少。

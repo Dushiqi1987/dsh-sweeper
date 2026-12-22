@@ -374,6 +374,45 @@ check('cancelling still lets the in-flight calls finish', pooled.results.size ==
   check('the demotion names the unreadable logs',
     blind.sweep.some((x) => x.key === keyOf(good) && (x.reasons || []).some((r) => /2 段会话日志读不出来/.test(r))), JSON.stringify(blind.sweep.map((x) => x.reasons)))
   check('a symlink is rejected when the platform allows one', !out.sweep.some((x) => x.key === keyOf(link)), JSON.stringify(out.sweep.map((x) => x.path)))
+  // A rewrite that happens to keep the same byte count must not pass vetting
+  // just because the old size still matches. The plan recorded mtime for this.
+  {
+    const { statSync, utimesSync } = await import('node:fs')
+    const unchanged = join(dir, '.scratch', 'same-size.md')
+    const rewritten = join(dir, '.scratch', 'rewritten-same-size.mjs')
+    await writeFile(unchanged, 'keep')
+    await writeFile(rewritten, 'aaaa')
+    const before = statSync(rewritten)
+    // Do not rely on timer resolution between two back-to-back writes.
+    utimesSync(rewritten, new Date(before.mtimeMs + 5000), new Date(before.mtimeMs + 5000))
+    const snapshot = statSync(rewritten)
+    const sessionM = {
+      id: 'session-vet-mtime', title: 'vet mtime', ageDays: 9,
+      _candidates: [
+        { ...candFixture(unchanged, 4), mtime: statSync(unchanged).mtimeMs },
+        { ...candFixture(rewritten, 4), mtime: snapshot.mtimeMs },
+      ],
+    }
+    const parsedM = {
+      sweep: [{ id: 'i1', reason: '没变的文件' }, { id: 'i2', reason: '同长度改写' }],
+      optional: [],
+    }
+    await writeFile(rewritten, 'bbbb')
+    utimesSync(rewritten, new Date(snapshot.mtimeMs + 60000), new Date(snapshot.mtimeMs + 60000))
+    const outM = await _internal.vetDeepResult(sessionM, parsedM, {
+      rejectionReason: async () => null,
+      gitTracked: async () => false,
+      lstat: statSync,
+      scratchRe: /(?:\.scratch)/i,
+    })
+    check('an unchanged file still passes vetting by its saved mtime',
+      outM.sweep.length === 1 && outM.sweep[0].key === keyOf(unchanged),
+      JSON.stringify(outM.sweep.map((x) => x.path)))
+    check('a same-size rewrite is rejected because its mtime changed',
+      outM.rejected.some((r) => r.reason === 'the file changed after the deep plan') &&
+      !outM.sweep.concat(outM.optional).some((x) => x.key === keyOf(rewritten)),
+      JSON.stringify({ sweep: outM.sweep.map((x) => x.path), rejected: outM.rejected }))
+  }
   await rm(dir, { recursive: true, force: true })
 }
 

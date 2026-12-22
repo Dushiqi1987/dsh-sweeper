@@ -231,6 +231,12 @@ const doPurgeAllAt = client.findIndex((l) => /const doPurgeAll = async \(\) => \
 ok(doPurgeAllAt > 0 && /watchProgress\('purge'\)/.test(client.slice(doPurgeAllAt, doPurgeAllAt + 8).join('\n')), 'emptying the trash still opens the purge strip', doPurgeAllAt)
 const doPurgeAt = client.findIndex((l) => /const doPurge = async \(\) => \{/.test(l))
 ok(doPurgeAt > 0 && /watchProgress\('purge'\)/.test(client.slice(doPurgeAt, doPurgeAt + 8).join('\n')), 'destroying one trash batch still opens the purge strip', doPurgeAt)
+const doPurgeEnd = doPurgeAt > 0 ? client.findIndex((l, i) => i > doPurgeAt && /const refreshAfterMove = \(keepReview\) => \{/.test(l)) : -1
+const doPurgeBody = doPurgeAt > 0 && doPurgeEnd > doPurgeAt ? client.slice(doPurgeAt, doPurgeEnd).join('\n') : ''
+const purgeGoneAt = doPurgeBody.indexOf('if (err.status === 404) {')
+const purgeGoneBody = purgeGoneAt >= 0 ? doPurgeBody.slice(purgeGoneAt) : ''
+ok(purgeGoneAt >= 0 && /load\(false\)/.test(purgeGoneBody) && /refreshDeepAfterMove\(\)/.test(purgeGoneBody),
+  'a purge answered 404 also refreshes the report and the deep pass another tab invalidated', doPurgeAt)
 
 // Answering one model question moves a single file and refreshes the report.
 // The host stores no model verdicts: the remaining questions and the moved

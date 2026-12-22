@@ -1342,6 +1342,18 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - CI 首轮（PR #143，Linux 三个 node 任务）在 `test/deep.mjs` 红了一条：新测试把写死 Windows 路径的 `D:\x\.scratch\sN.tmp` 交给 `candidatesOf()`，在 POSIX 上 `normKey()` 不把它当作 `.scratch` 候选，`n=0`。这是测试数据不跨平台，不是产物逻辑；改用 `fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch', 'sN.tmp')` 构造这台机器原生路径后本地 `deep pass OK`，其余断言不变，再推一次看 CI 转绿。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 另一标签页已永久删除的批次，再点「彻底删除」只说正在刷新，扫描结果和深度清理却还挂着旧行（2026-12-22）
+
+- 现象：两个标签页都开着回收站，另一页先把 `mreplay1-aaaaaa` 这批彻底删掉；本页再点它的「彻底删除」→ 确认。宿主 `/purge` 读不到该批，回 404 `that batch is already gone`，页面的 `doPurge` catch 里 `setDialog(null)`、toast「这一批已经不在回收站里了，正在刷新。」然后只 `loadTrash()`。回收站列表里的卡片消失了，但「扫描结果」页仍列着刚被另一页永久删掉的 `launch-p4b.ps1`、`probe.sh`；保留的深度分析结果也仍列着它们。提示语说「正在刷新」，实际只刷新了回收站。
+- 原因：`doPurge`/`doPurgeAll` 成功分支会 `load(false)` 重取报告，有 `deepJob` 时还会重读 `/deep/status`；但 404 分支只有 `loadTrash()`。另一个标签页的 permanent delete 已经在宿主侧 `forgetRestored` 清掉报告、`state.extra` 与保留的 deepJob，本页不重读就永远拿不到新数据。
+- 修复：`lib/client.js` 在 `doPurge` 的 `err.status === 404` 分支里，`loadTrash()` 之后补 `load(false)` 与 `refreshDeepAfterMove()`（与成功路径一致）。`doPurgeAll` 是 `all: true`，宿主没有这种「批次不见了」的 404，保持原来的通用失败提示。
+- 浏览器回放：`test/browser/server.mjs` 新增 `PURGE_GONE=1`（与 `PURGE_REPORT=single` 同用）：`/purge` 仍像另一页已经删掉那样把 safe 项从报告/回收站剔除，然后回 404 `that batch is already gone`。`test/browser/check.mjs` 新增 PORT+36 块（`PURGE_REPORT='single' PURGE_GONE='1' KEEP_JOB='1'`，打开 trash、确认保留的 deep job 已加载）：点该批「彻底删除」→ 确认「永久删除」→ 等 toast「这一批已经不在回收站里了，正在刷新。」→ 等 `/__log` 的 report 计数增长 → 切「扫描结果」断言 `launch-p4b.ps1`/`probe.sh` 都没了但仍列着 `graph-restore.ts` → 切「深度清理」断言剩下 `start-p4b-mock.ps1` 而不再列那两条。
+- 先红：`exit=1 PASS=265 FAIL=3`，分别是 `a 404 purge asks for a fresh report after promising one: /report 1 → 1`、`after a 404 purge the report tab no longer offers files another tab deleted: launch-p4b.ps1, probe.sh`、`after a 404 purge the kept deep pass no longer offers files another tab deleted: launch-p4b.ps1, probe.sh`。修后 Node 24 `test/browser/check.mjs` → **268 PASS / 0 FAIL**、`tab regression check OK`、exit 0。
+- 反向验证：把修好的 `lib/client.js` 备份到 `..\.tmp\client.purge404.fixed.js` 后 `git checkout -- lib/client.js`（保留 mock 与断言）→ `exit=1 PASS=265 FAIL=3`，失败仍是那三条；把备份复制回去，重跑绿。
+- 结构守卫：`test/bookkeeping.mjs` 新增断言：`doPurge` 的 `err.status === 404` 分支里必须同时有 `load(false)` 和 `refreshDeepAfterMove()`。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (10 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，21 个 `test/*.mjs` 全部 exit 0（含改后的 `bookkeeping.mjs`）。本轮改动文件：`lib/client.js`、`test/bookkeeping.mjs`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
 ## 深度清理只移走一批里的一部分文件时，页面说整批成功，还把没移动的行取消了勾选（2026-12-22）
 
 - 现象：在「深度清理」结果里勾选几项点「全部清理」→ 确认，其中一个文件恰好被别的程序占用（或已经变了）。宿主 `quarantine` 把它放进 `failed`，只把真正移动的项放进 `moved`；`deepJob` 仍保留那个文件。但 `lib/client.js` 的 `doDeepClean` 成功后按 `d.keys` 把整批从 `deepSel` 里删掉，toast 又只看 `res.batch.count` 的移动成功数，显示绿色「已移到回收站：2 个文件（890 B）」——跳过的文件和原因一个字没写，那个文件明明还在列表里（因为 `setDeepJob(res.deep)` 会让它留着），勾选却被清掉了。

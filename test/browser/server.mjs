@@ -45,6 +45,10 @@ const PURGE_PARTIAL = process.env.PURGE_PARTIAL || ''
 const PURGE_REPORT = process.env.PURGE_REPORT || ''
 const PURGED = new Set()
 const PURGED_BATCHES = new Set()
+// PURGE_GONE=1 (with PURGE_REPORT=single): another tab already purged this
+// batch between the click and the request. Forget the same files, then answer
+// 404 like the host does when the batch has disappeared.
+const PURGE_GONE = process.env.PURGE_GONE === '1'
 // ASK_KEEP=1: the review asks about two uncertain files and answering 清理 on
 // one moves just that file out of the report. The rest of the verdicts (the
 // other question, the moved stats) were never stored by the host: they exist
@@ -445,6 +449,7 @@ const server = http.createServer(async (req, res) => {
         PURGED_BATCHES.add('mreplay1-aaaaaa')
       }
     }
+    if (PURGE_GONE) return json(res, 404, { error: 'that batch is already gone' })
     if (PURGE_PARTIAL === 'single') {
       return json(res, 200, {
         id: 'mreplay1-aaaaaa', purged: false, partial: true, missing: false,

@@ -1342,6 +1342,18 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - CI 首轮（PR #143，Linux 三个 node 任务）在 `test/deep.mjs` 红了一条：新测试把写死 Windows 路径的 `D:\x\.scratch\sN.tmp` 交给 `candidatesOf()`，在 POSIX 上 `normKey()` 不把它当作 `.scratch` 候选，`n=0`。这是测试数据不跨平台，不是产物逻辑；改用 `fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch', 'sN.tmp')` 构造这台机器原生路径后本地 `deep pass OK`，其余断言不变，再推一次看 CI 转绿。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 深度规划途中磁盘变了，旧计划仍被当成新计划缓存并拿去启动（2026-12-22）
+
+- 现象：`/deep/plan` 与 `/deep/start` 都要先 `await planDeep(...)`（读会话日志、逐段 `stat()` 候选文件），再决定是否把结果写进 `deepPlan` 缓存。如果规划期间发生清理或重扫，`noteDiskChanged()` 已经把 `deepPlanAt` 归零，但 await 返回后路由仍无条件 `deepPlan = plan; deepPlanAt = Date.now()`，把按旧盘算出的计划重新标成 fresh。之后 `/deep/plan` 会命中这份缓存（`cached: true`），`/deep/start` 也可能按它把已移走文件所在的会话送进付费模型调用。
+- 原因：缓存失效只清时间戳，没有版本号；异步规划开始前记下的「旧盘」与 await 之后的磁盘状态无法区分。`/deep/start` 的 `planFresh` 也在 await 前判断，同样挡不住规划途中落地的清理。
+- 修复：`lib/index.js` 新增 `deepPlanGen` 计数器，`noteDiskChanged()` 与 `publish()` 的 `!same` 失效分支都 `deepPlanGen += 1`；新增 `planDeepFresh(opts)`：记下当前 gen 后 `await planDeep`，若 gen 变了就重算一次，连续变化则 `throw fail(409, 'the disk changed while planning; try again')`。`/deep/plan` 与 `/deep/start` 的两处规划调用都改走它；`lib/client.js` 的 `REASONS` 补上该 409 的中文映射「规划的时候磁盘又变了，请再试一次」。
+- 回归测试：新增 `test/deep-plan-race.mjs`（Node 14 兼容，临时 `DSH_HOME` 与临时工作目录，真实 `apply` + 路由处理器，gated `sessionPersistence.open` 卡住第二段会话，真实文件经 `/delete` 移入回收站）。场景一：`GET /deep/plan?refresh=1` 规划中移走 session-a 的文件，放行后返回的计划里 session-a `candidates === 0`，下一次 `GET /deep/plan` 为 `cached: true` 且仍为 0。场景二：`POST /deep/start`（`refresh:true, consent:true, maxSessions:1, concurrency:1, agent:false`）规划中移走文件，放行后返回 202 jobId，轮询 `/deep/status` 到结束，`job.sessions` 只有 `session-b`。共 9 条 `ok`，`deep-plan-race OK`；Node 24 与系统 Node 14 都通过。
+- 先红：未修 `lib/index.js` 时 `node test/deep-plan-race.mjs` → `exit=1`，3 条失败：`FAIL the plan returned after the cleanup does not count the moved file {"candidates":1}`、`FAIL the next plan no longer counts the file that was moved {"candidates":1}`、`FAIL the started pass does not include the session whose file was moved ["session-a"]`。
+- 反向验证：把修好的 `lib/index.js` 备份到 `..\.tmp\index.deepplan.fixed.js`，`git checkout -- lib/index.js`（保留新测试）→ 同样 3 条失败、`exit=1`；复制回备份后 `deep-plan-race OK`、exit=0。
+- 测试接入：`scripts/preflight.mjs` 的 `FILES` 加入 `test/deep-plan-race.mjs`（preflight 现在报 `cross-platform guards OK (11 test files + 11 lib files)`）；`.github/workflows/ci.yml` 的语法检查列表加入该文件，并新增步骤 `A deep plan invalidated while in flight is rebuilt` 运行 `node test/deep-plan-race.mjs`。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (11 test files + 11 lib files)`；`node test/messages.mjs` → `server messages: 98, mapped: 98`、`messages pass OK`；`node scripts/selfcheck.mjs` → `self-check OK`；22 个 `test/*.mjs` 全部 exit 0；Node 24 `test/browser/check.mjs` → **268 PASS / 0 FAIL**、`tab regression check OK`、exit 0。本轮改动文件：`lib/index.js`、`lib/client.js`、`test/deep-plan-race.mjs`、`scripts/preflight.mjs`、`.github/workflows/ci.yml`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null`；本轮无新增宿主路由）。
+
 ## 另一标签页已永久删除的批次，再点「彻底删除」只说正在刷新，扫描结果和深度清理却还挂着旧行（2026-12-22）
 
 - 现象：两个标签页都开着回收站，另一页先把 `mreplay1-aaaaaa` 这批彻底删掉；本页再点它的「彻底删除」→ 确认。宿主 `/purge` 读不到该批，回 404 `that batch is already gone`，页面的 `doPurge` catch 里 `setDialog(null)`、toast「这一批已经不在回收站里了，正在刷新。」然后只 `loadTrash()`。回收站列表里的卡片消失了，但「扫描结果」页仍列着刚被另一页永久删掉的 `launch-p4b.ps1`、`probe.sh`；保留的深度分析结果也仍列着它们。提示语说「正在刷新」，实际只刷新了回收站。

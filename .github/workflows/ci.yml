@@ -27,7 +27,7 @@ jobs:
 
       - name: Syntax check every module
         run: |
-          for f in lib/*.js test/harness.js test/paths.mjs test/deep.mjs test/deep-plan-race.mjs test/deep-usage.mjs test/trash.mjs test/contract.mjs test/helpers.mjs test/scan.mjs test/same.mjs test/screenshots.mjs test/disk-state.mjs test/inject.mjs test/pick.mjs test/browser/*.mjs scripts/*.mjs; do
+          for f in lib/*.js test/harness.js test/paths.mjs test/deep.mjs test/deep-plan-race.mjs test/deep-usage.mjs test/stream-failure.mjs test/trash.mjs test/contract.mjs test/helpers.mjs test/scan.mjs test/same.mjs test/screenshots.mjs test/disk-state.mjs test/inject.mjs test/pick.mjs test/browser/*.mjs scripts/*.mjs; do
             node --check "$f"
           done
 
@@ -58,6 +58,9 @@ jobs:
 
       - name: A failed deep attempt still bills the tokens it spent
         run: node test/deep-usage.mjs
+
+      - name: A terminal model error is a failed call in every stream reader
+        run: node test/stream-failure.mjs
 
       - name: Store screenshots resolve
         run: node test/screenshots.mjs

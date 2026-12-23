@@ -1463,3 +1463,16 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`（新测试已加入跨平台静态检查）、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，23 个 `test/*.mjs` 全部 exit 0；Node 24 浏览器回放 **268 PASS / 0 FAIL**、`tab regression check OK`、exit 0。调度/CI 接线：`.github/workflows/ci.yml` 的语法检查列表加入 `test/deep-usage.mjs`，并新增 `A failed deep attempt still bills the tokens it spent` 步骤运行它。
 - 本轮改动文件：`lib/agent.js`、`lib/deep.js`、`lib/index.js`、`test/deep-usage.mjs`、`scripts/preflight.mjs`、`.github/workflows/ci.yml`、`README.md`、`docs/verification.md`。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
+## 深度清理点「停止」后，已经花掉的 tokens 从账单消失（2026-12-23）
+
+- 现象：深度清理运行中，模型已经流式回报 `usage`（例如输入 123 / 输出 45），这时点「停止」会让任务进入 `cancelled`。页面上那一行的「实际约 N tokens」却是空、整轮 `totals.tokens` 是 `{input:0,output:0}`、`turns` 回到 0——好像已经花的 tokens 没发生过。
+- 原因：`lib/index.js` 的 `onResult` 开头是 `if (job.cancelled) { row.status = 'cancelled'; return }`。上一轮已经让 `runDeep` / `agent.js` 在取消的中止错误上带上 `usage`、`turns`、`calls`，`runPool` 也会把它们放进 `payload`；但取消分支在这之前就 return，既没写 `row.usage`，也没写 `row.turns`、`row.calls`。`deepView.totals.tokens` 是从每行的 `usage` 求和的，所以整轮也归零。
+- 修复：取消分支先把 `row.usage = payload.usage || null`、`row.turns = payload.turns || 0`、`row.calls = payload.calls || 0` 记回那一行，再 `mergeDeep(job)` 并 return；该行仍是 `cancelled`，不计入 `done` 或 `fail`。普通成功/失败两路的记账与之前一样。
+- 回归测试：在 `test/deep-usage.mjs` 的假 LLM 脚本里给一个 turn 加 `hang: true`（先 yield `usage [123,45]`，再等真实 `AbortSignal` 中止）；新增一段用 `/deep/start` 后等待流已进入挂起点、调用 `/deep/cancel`，断言 `job.state === 'cancelled'` / 行状态 `cancelled`、行 `usage` 为 123/45、`totals.tokens` 为 123/45、`turns === 1` 且 `calls === 0`。共 25 条断言。
+- 跨 Node 版本的测试夹具：CI 首跑时 Node 14.21.3 失败（4 条 cancelled 断言拿到 `null`），因为 Node 14 没有全局 `AbortController` 时该文件顶部的 polyfill 把 `addEventListener()` 写成了空函数，`hang` 的 Promise 永远收不到中止。polyfill 改为保存 listen 集合、`abort()` 时逐个调用；本地 Node 14.21.3 与 Node 24 都 `deep-usage OK`，随后 CI 重跑 4/4 全绿。
+- 先红：Node 24 `node test/deep-usage.mjs` → exit 1，**3 条失败**：`a cancelled conversation keeps the tokens it already used null`、`the pass total includes the cancelled conversation tokens {"input":0,"output":0}`、`a cancelled conversation keeps the turn it was in`（`turns:0, usage:null`）。修后 `deep-usage OK`。
+- 反向验证：把修好的 `lib/index.js` 备份到 `..\.tmp\index_cancel_fixed.js` 后 `git checkout -- lib/index.js`（保留新测试）→ exit 1，同样 3 条失败；恢复后 `deep-usage OK`。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，23 个 `test/*.mjs` 全部 exit 0；Node 24 浏览器回放 **268 PASS / 0 FAIL**、`tab regression check OK`、exit 0。
+- 本轮改动文件：`lib/index.js`、`test/deep-usage.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。

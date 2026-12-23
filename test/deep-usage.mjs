@@ -12,8 +12,22 @@ import { join } from 'node:path'
 
 if (typeof globalThis.AbortController !== 'function') {
   globalThis.AbortController = class {
-    constructor() { this.signal = { aborted: false, addEventListener() {}, removeEventListener() {} } }
-    abort() { this.signal.aborted = true }
+    constructor() {
+      const listeners = new Set()
+      this.signal = {
+        aborted: false,
+        addEventListener(type, fn) { if (type === 'abort') listeners.add(fn) },
+        removeEventListener(type, fn) { if (type === 'abort') listeners.delete(fn) },
+      }
+      this._listeners = listeners
+    }
+    abort() {
+      if (this.signal.aborted) return
+      this.signal.aborted = true
+      for (const fn of [...this._listeners]) {
+        try { fn() } catch {}
+      }
+    }
   }
 }
 

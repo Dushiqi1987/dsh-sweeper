@@ -1476,3 +1476,15 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，23 个 `test/*.mjs` 全部 exit 0；Node 24 浏览器回放 **268 PASS / 0 FAIL**、`tab regression check OK`、exit 0。
 - 本轮改动文件：`lib/index.js`、`test/deep-usage.mjs`、`README.md`、`docs/verification.md`。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
+## 模型流以错误结束时，四个读取方仍把它当成成功的空答案（2026-12-23）
+
+- 现象：宿主在模型服务失败时不抛异常，而是用一个终态 `finish` 块收尾（`reason.kind` 是 `error` 或 `aborted`，`failure.message` 是服务商给的原因）。工具循环、深度分析的单提示词、模型复核、磁盘复核的流读取方都只收文本和 usage，不检查这个终态——已经到达的部分文本会被当成模型结论，空文本会被解析成「没有发现要清理的文件」，已经回报的 tokens 则保留下来。磁盘复核还没走 catch，`reviewRows` 会把这一批算成成功（`failed=0`）却一条也没有标记 reviewed。
+- 原因：`lib/agent.js`、`lib/deep.js`、`lib/disk.js`、`lib/review.js` 各自有一个 `for await (const chunk of call.stream(...))` 循环，都只判断 `text-delta`/`block-end`/`usage`；`lib/review.js` 与 `lib/deep.js` 的 `collectText` 也把 `type === 'error'` 当成一个真实类型，但宿主 `StreamChunk` 没有这个类型，失败只出现在 `finish.reason` 里。
+- 修复：新增 `lib/stream.js` 的 `terminalFailure(chunk)`：识别 `type === 'finish'` 且 `reason.kind` 为 `error`/`aborted`，返回带 `model call failed: <failure.message>` 的 Error（没有 message 时退回 code/status，并保留 `streamReason`、`failureCode`、`failureStatus`、`requestId`）。四个读取方都在收到每个 chunk 时先调用它，命中即 `throw`，不再等循环自然结束；原有 catch 分支照常把 `usage`/`turns` 附在错误上，或把磁盘复核那一批计入 `failed` 并保留未复核的行。`review` 的这类失败也不再被当成空回答而重试一次。
+- 回归测试：新增 `test/stream-failure.mjs`（Node 14 没有 `AbortController` 时带 polyfill），用假 `llm.prepareCall` 脚本让流先报 usage、再发一段部分文本、最后以 `{ type: 'finish', reason: { kind: 'error', failure: { code: 'HTTP_503', message: 'provider returned 503: ...' } } }` 结束；断言四个读取方都 reject 且错误带 503 原因，工具循环保留 `usage.totalTokens === 12`/`turns === 1`，单提示词保留 15 tokens，`reviewRows` 的 `failed === 1`、行未 reviewed、`errors` 含 503。
+- 先红：Node 24 `node test/stream-failure.mjs` → exit 1，**8 条失败**（四条 `resolved without an error`、两条 `null` 用量、一条 review 同因、一条磁盘批 `failed:0, reviewed:[true]`）。修后 `stream-failure OK`（8 条检查全过）；Node 14.21.3 也 `stream-failure OK`。
+- 反向验证：把修好的 `lib/agent.js`、`lib/deep.js`、`lib/disk.js`、`lib/review.js`、`lib/stream.js` 备份到 `..\.tmp\streamfix_1223`，只 `git checkout --` 那四个读取方（保留新测试与 `lib/stream.js`）→ 同样 **8 条失败**、exit 1；把备份复制回 `lib` 后 `stream-failure OK`、exit 0。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，24 个 `test/*.mjs` 全部 exit 0；Node 24 浏览器回放 **268 PASS / 0 FAIL**、`tab regression check OK`、exit 0。CI 的语法检查列表与独立步骤都加入 `test/stream-failure.mjs`（步骤名 `A terminal model error is a failed call in every stream reader`）。
+- 本轮改动文件：`lib/stream.js`（新增）、`lib/agent.js`、`lib/deep.js`、`lib/disk.js`、`lib/review.js`、`test/stream-failure.mjs`、`.github/workflows/ci.yml`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。

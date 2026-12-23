@@ -53,14 +53,24 @@ const persistence = {
 
 const chunkUsage = (input, output) => ({ type: 'usage', usage: { inputTokens: input, outputTokens: output, totalTokens: input + output, reasoningTokens: 0 } })
 let script = []
+let hangReady = null
 const llm = {
   async prepareCall() {
     const turn = script.shift()
     if (!turn) throw new Error('unexpected extra model call')
     return {
       config: {},
-      async *stream() {
+      async *stream(options) {
         if (turn.usage) yield chunkUsage(turn.usage[0], turn.usage[1])
+        if (turn.hang) {
+          if (hangReady) { const ready = hangReady; hangReady = null; ready() }
+          await new Promise((resolve, reject) => {
+            const signal = options && options.signal
+            if (!signal) { reject(new Error('the test stream was started without a signal')); return }
+            if (signal.aborted) { reject(new Error('aborted')); return }
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+          })
+        }
         if (turn.fail) throw new Error(turn.fail)
         if (turn.tool) yield { type: 'block-end', block: { type: 'tool-call', id: turn.id || 'call-x', name: 'list_dir', arguments: JSON.stringify({ path: turn.tool }) } }
         if (turn.text) yield { type: 'text-delta', text: turn.text }
@@ -193,6 +203,24 @@ try {
   check('the row fails but keeps the whole bill after a failed fallback', !!fourth && fourth.sessions[0].status === 'failed' && fourth.sessions[0].usage && fourth.sessions[0].usage.inputTokens === 650 && fourth.sessions[0].usage.outputTokens === 65, fourth && fourth.sessions[0])
   check('the failed row records the six tool turns it used', !!fourth && fourth.sessions[0].turns === 6 && fourth.sessions[0].calls === 6, fourth && fourth.sessions[0])
   check('the pass total keeps the budget-exhausted turns after failure', !!fourth && fourth.totals.tokens.input === 650 && fourth.totals.tokens.output === 65, fourth && fourth.totals.tokens)
+
+  // Pressing 停止 after the host has already reported usage does not make that
+  // spend disappear. The conversation is cancelled, but its real bill (and the
+  // turn it was in) must still be on the row and in the pass total.
+  let ready = null
+  const reached = new Promise((resolve) => { ready = resolve })
+  hangReady = ready
+  script = [{ usage: [123, 45], hang: true }]
+  const toCancel = await post('/plugins/dsh-sweeper/deep/start', { token: 'T', consent: true, maxSessions: 1, concurrency: 1 })
+  check('a pass that will be cancelled can start', toCancel.status === 202 && !!toCancel.body.jobId, toCancel.body)
+  await reached
+  const cancelled = await post('/plugins/dsh-sweeper/deep/cancel', { jobId: toCancel.body.jobId })
+  check('a running pass can be cancelled', cancelled.status === 200 && cancelled.body.cancelled === true, cancelled.body)
+  const fifth = await settle()
+  check('a cancelled conversation is marked cancelled', !!fifth && fifth.state === 'cancelled' && fifth.sessions[0].status === 'cancelled', fifth && fifth.sessions[0])
+  check('a cancelled conversation keeps the tokens it already used', !!fifth && fifth.sessions[0].usage && fifth.sessions[0].usage.inputTokens === 123 && fifth.sessions[0].usage.outputTokens === 45, fifth && fifth.sessions[0].usage)
+  check('the pass total includes the cancelled conversation tokens', !!fifth && fifth.totals.tokens.input === 123 && fifth.totals.tokens.output === 45, fifth && fifth.totals.tokens)
+  check('a cancelled conversation keeps the turn it was in', !!fifth && fifth.sessions[0].turns === 1 && fifth.sessions[0].calls === 0, fifth && fifth.sessions[0])
 } finally {
   rmSync(testHome, { recursive: true, force: true })
   rmSync(workDir, { recursive: true, force: true })

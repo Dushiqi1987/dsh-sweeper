@@ -1500,3 +1500,14 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，24 个 `test/*.mjs` 全部 exit 0，Node 24 浏览器回放 275 PASS / 0 FAIL。
 - 本轮改动文件：`lib/client.js`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
+## 磁盘「继续看」把已看过数量重复累加（2026-12-30）
+
+- 现象：`/disk/scan` 带 `more:true` 走「继续看后面的文件（跳过已看过的）」时，`ignore` 是上一轮的 `state.disk.seen`，而 `state.disk.rows` 已经包含前几批的全部行；接口随后执行 `state.disk.seen = ignore.concat(state.disk.rows.map((r) => r.key))`，把旧 seen 与合并后的全部行（含旧行）再拼一次。600 项之后再看 40 项，`/disk/status` 的 `seen` 变 1240、页面显示「累计看过 1240 项」，实际只列了 640 个文件；重复还会写进磁盘状态文件，每看一批就多一层，填到保存上限后可能截掉真正看过的 key。
+- 修复：`state.disk.seen = [...new Set([...ignore, ...state.disk.rows.map((r) => r.key)])]`，用 Set 保序去重，旧 key 与新行 key 各只留一个；`more` 的跳过逻辑与 `diskView` 的计数不变。
+- 回归测试：新增 `test/disk-seen.mjs`（Node 14 无 `AbortController` 时带 polyfill），在临时目录建 640 个 5 KB 文件，内存里 `apply(ctx)` 后直接调用真实 `/disk/scan` 路由：第一次 600 行，第二次 `more:true` 后 640 行；断言 `seen === rows.length`（两次）以及 `/disk/status` 的 `seen === 640`。不接触用户目录、不调用模型。
+- 先红：修前 `node test/disk-seen.mjs` → exit 1，2 条 FAIL：`the looked-at counter counts files, not page overlaps {"seen":1240,"rows":640}`、`the status poll reports the same deduplicated counter {"seen":1240,"rows":640}`（其余 3 条通过）。
+- 修后：`node test/disk-seen.mjs` → exit 0，`disk-seen OK`（5 条 ok）。反向验证：备份修好的 `lib/index.js` 到 `..\.tmp\index.diskseen.fix.js` 后 `git checkout -- lib/index.js`（保留新测试）→ 同样 2 条 FAIL、exit 1；恢复备份 → 再跑 5 条 ok、exit 0。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，25 个 `test/*.mjs` 全部 exit 0。
+- 本轮改动文件：`lib/index.js`、`test/disk-seen.mjs`（新增）、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。

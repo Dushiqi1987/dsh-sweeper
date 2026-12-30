@@ -120,6 +120,9 @@ async function caught(fn) {
   }), rows, 0, { model: MODEL }))
   check('the disk batch reader rejects a terminal error finish',
     !!err && /provider returned 503/.test(err.message), err ? err.message : 'resolved without an error')
+  check('the rejected disk batch keeps the tokens it spent',
+    !!err && !!err.usage && err.usage.totalTokens === 25 && err.usage.inputTokens === 20 && err.usage.outputTokens === 5,
+    err ? err.usage : null)
 
   const out = await reviewRows(ctxWith(function* () {
     yield usageChunk(20, 5)
@@ -129,6 +132,8 @@ async function caught(fn) {
   check('a failed disk-review batch is counted as failed and leaves the row unreviewed',
     out.failed === 1 && out.rows.every((r) => !r.reviewed) && out.errors.some((e) => /provider returned 503/.test(e)),
     { failed: out.failed, reviewed: out.rows.map((r) => r.reviewed), errors: out.errors })
+  check('a failed disk-review batch keeps the tokens it spent',
+    out.usage.totalTokens === 25 && out.usage.inputTokens === 20 && out.usage.outputTokens === 5, out.usage)
 }
 
 if (failures) {

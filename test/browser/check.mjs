@@ -470,10 +470,27 @@ try {
       const revFailDom = await dumpDom(`http://127.0.0.1:${PORT + 8}/?mode=disk&stop=6000`)
       const revFailText = revFailDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
       ok(/上次分析失败：宿主没有提供模型服务/.test(revFailText), 'a failed review explains itself in Chinese, not the host error string')
+      ok(/上次分析失败：宿主没有提供模型服务（llm），检查 DSH 的模型配置。\s*本次已消耗 1,100 tokens/.test(revFailText), 'a failed review still shows the tokens it spent')
       ok(/3 批没有拿到回答（宿主没有提供模型服务/.test(revFailText), 'batches without an answer also say why')
       ok(!/the host llm service is not available/.test(revFailText), 'the raw English error never reaches the page')
     } finally {
       revFailServer.kill()
+    }
+
+    const revCancelServer = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+      env: { ...process.env, PORT: String(PORT + 39), DISK_STATE: 'reviewCancelled' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let revCancelReady = false
+    revCancelServer.stdout.on('data', (b) => { if (String(b).includes('ready http')) revCancelReady = true })
+    try {
+      for (let i = 0; i < 50 && !revCancelReady; i++) await wait(100)
+      if (!revCancelReady) throw new Error('cancelled-review replay server did not start')
+      const revCancelDom = await dumpDom(`http://127.0.0.1:${PORT + 39}/?mode=disk&stop=6000`)
+      const revCancelText = revCancelDom.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+      ok(/上次分析被停止，已经拿到的说明保留。\s*本次已消耗 1,100 tokens/.test(revCancelText), 'a stopped review still shows the tokens it spent')
+    } finally {
+      revCancelServer.kill()
     }
 
     // More files than one pass lists: the page must say the batch is capped and

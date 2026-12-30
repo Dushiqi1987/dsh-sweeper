@@ -1342,6 +1342,18 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - CI 首轮（PR #143，Linux 三个 node 任务）在 `test/deep.mjs` 红了一条：新测试把写死 Windows 路径的 `D:\x\.scratch\sN.tmp` 交给 `candidatesOf()`，在 POSIX 上 `normKey()` 不把它当作 `.scratch` 候选，`n=0`。这是测试数据不跨平台，不是产物逻辑；改用 `fsPath.join(os.tmpdir(), 'dsh-sweeper-artifact-tail', '.scratch', 'sN.tmp')` 构造这台机器原生路径后本地 `deep pass OK`，其余断言不变，再推一次看 CI 转绿。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 磁盘「让模型说明」失败或停止后，已经计费的 tokens 从账单消失（2026-12-31）
+
+- 现象：磁盘页的「让模型说明」在模型流报错、超时或被用户停止时，错误或中断提示不显示已经花掉的用量。宿主在流中断前已经上报过 `usage`，但 `lib/disk.js` 的 `askBatch()` 在 catch 里新建错误（取消/超时）或原样重抛时没有带上已累计的 `acc.usage`；`reviewRows()` 只在 `askBatch()` 正常返回后才把 `answer.usage` 加总，也在 catch 的提前 return 里丢掉了错误上的 usage，于是 `job.usage` 和 `disk.review.usage` 都是 0。
+- 修复：`askBatch()` 的 catch 统一把 `{ ...acc.usage }` 挂到抛出的错误（`failure.usage`）上，取消/超时文案与普通异常都保留；`reviewRows()` 新增 `addUsage()` 按 input/output/total/reasoning 四项累加，在 `await askBatch()` 后、检查中止之前立即记入 `answer.usage`，catch 开头则先记入 `err.usage`。`lib/client.js` 的 DiskPanel 用 `disk.review.usage.totalTokens` 算出 `reviewSpent`，在 cancelled 和 failed 两种结果卡文字后追加「本次已消耗 N tokens。」（没有 usage 时不显示；done 的原有「这次用了 N tokens」不变）。
+- 回归测试：`test/stream-failure.mjs` 新增两条（failed finish 的 askBatch 错误与 `reviewRows` 的 `out.usage` 都保留 20 input / 5 output / 25 total）；`test/disk.mjs` 的 hangCtx、quietCtx 先 yield usage 3 in / 2 out / 5 total，新增三条（停止 review 的 usage.total=5、cancelled askBatch 错误带 usage.total=5、静默结束的流也保留 5）；`test/routes.mjs` 设置假 LLM 的 reviewUsage=1100（900 in / 200 out）并令流失败，断言 `/disk/review` 启动的任务最终 state done、failed=1、usage 总量 1100/900/200（job 与 `disk.review` 都对）；`test/browser/server.mjs` 的 `reviewFailed|reviewCancelled` 模式都带 usage 1100，`test/browser/check.mjs` 新增 failed 回放（PORT 原模式）与 cancelled 回放（PORT+39）两条断言，正文必须出现「本次已消耗 1,100 tokens」。
+- 先红（Node 24）：`test/stream-failure.mjs` exit 1、2 条失败；`test/disk.mjs` exit 1、3 条断言失败（usage 都是 0）；`test/routes.mjs` exit 1、2 条 FAIL（`state:done, failed:1, usage:0`）；`test/browser/check.mjs` exit 1、**280 PASS / 2 FAIL**（failed 与 stopped 两条新断言）。本轮共 9 条新断言先红。
+- 修后（Node 24）：stream-failure、disk、routes 分别 exit 0（`stream-failure OK` / `disk OK` / `routes OK`）；`test/browser/check.mjs` → **282 PASS / 0 FAIL**、`tab regression check OK`、exit 0（首跑仅 failed 新断言因未匹配 humanReason 翻译后的完整原因而红，修正测试正则后全绿，逻辑未变）。
+- 反向验证：把修好的 `lib/disk.js`、`lib/client.js` 备份到 `..\.tmp\disk.diskusage.fixed.js` 和 `..\.tmp\client.diskusage.fixed.js`，`git checkout -- lib/disk.js lib/client.js`（保留新测试）后 Node 24：stream-failure 2 条失败、disk 3 条失败、routes 2 条 FAIL、browser **280 PASS / 2 FAIL**（exit 1）；恢复备份后三项单测/routes 全绿、browser 282 PASS / 0 FAIL。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`（98/98）、`node scripts/selfcheck.mjs` → `self-check OK`；Node 24 上 25 个 `test/*.mjs` 全部 exit 0；Node 14 上 CI 清单的 21 个测试全部 exit 0，改动过的 stream-failure/disk 在 Node 14 也 exit 0。
+- 本轮改动文件：`lib/disk.js`、`lib/client.js`、`test/stream-failure.mjs`、`test/disk.mjs`、`test/routes.mjs`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
 ## 深度清理校验只核对「大小没变」，同长度改写仍被当成原文件（2026-12-23）
 
 - 现象：深度清理的预演候选本来就带着 `mtime`（`candidatesOf()` 在 `lib/deep.js:309` 写入 `mtime: st.mtimeMs`），但模型答完后的 `vetDeepResult()` 只把 `st.size` 和候选的 `size` 比。一个文件被改写成同样字节数（比如脚本里 `aaaa` 改成 `bbbb`）时 `size` 没变，旧判定照样通过校验并出现在可以清理的结果里——模型评价的是改写前的文件。

@@ -232,6 +232,7 @@ if (typeof AbortController !== 'function') {
           return {
             config: {},
             async *stream(opts) {
+              yield { type: 'usage', usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5, reasoningTokens: 0 } }
               await new Promise((resolve) => {
                 if (opts.signal.aborted) resolve()
                 else opts.signal.addEventListener('abort', resolve, { once: true })
@@ -251,11 +252,15 @@ if (typeof AbortController !== 'function') {
     return reviewRows(hangCtx, rows, { concurrency: 1, signal: stop.signal })
   })()
   check('stopping a review is not counted as a failed batch', review.failed === 0 && review.errors.length === 0, JSON.stringify(review.errors))
+  check('stopping a review still reports the tokens the stopped call spent',
+    review.usage.totalTokens === 5 && review.usage.inputTokens === 3 && review.usage.outputTokens === 2, JSON.stringify(review.usage))
   let cancelMsg = ''
+  let cancelUsage = null
   const stop2 = new AbortController()
   setTimeout(() => stop2.abort(), 30)
-  try { await askBatch(hangCtx, rows.slice(0, 1), 0, { signal: stop2.signal }) } catch (err) { cancelMsg = String(err && err.message) }
+  try { await askBatch(hangCtx, rows.slice(0, 1), 0, { signal: stop2.signal }) } catch (err) { cancelMsg = String(err && err.message); cancelUsage = err && err.usage }
   check('a stopped call says cancelled, not timed out', /cancel/i.test(cancelMsg) && !/timed out/i.test(cancelMsg), cancelMsg)
+  check('a cancelled call error keeps the tokens it spent', !!cancelUsage && cancelUsage.totalTokens === 5, cancelUsage)
   const quietCtx = {
     get(name) {
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'fake' }) }
@@ -265,6 +270,7 @@ if (typeof AbortController !== 'function') {
           return {
             config: {},
             async *stream(opts) {
+              yield { type: 'usage', usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5, reasoningTokens: 0 } }
               await new Promise((resolve) => {
                 if (opts.signal.aborted) resolve()
                 else opts.signal.addEventListener('abort', resolve, { once: true })
@@ -284,6 +290,8 @@ if (typeof AbortController !== 'function') {
   check('a stream that ends on stop reports no batch and leaves rows unreviewed',
     quiet.failed === 0 && batchesSeen === 0 && quiet.rows.every((r) => !r.reviewed),
     'batches=' + batchesSeen + ' reviewed=' + JSON.stringify(quiet.rows.map((r) => r.reviewed)))
+  check('a stream that ends quietly on stop still reports the tokens it spent',
+    quiet.usage.totalTokens === 5 && quiet.usage.inputTokens === 3 && quiet.usage.outputTokens === 2, JSON.stringify(quiet.usage))
 }
 
 // A delete can land while the model is still reading the list. The batch that

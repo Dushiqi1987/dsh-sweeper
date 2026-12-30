@@ -667,11 +667,12 @@ const server = http.createServer(async (req, res) => {
     }
     // A review that failed on the host is a user-facing state: the page has to
     // name the reason, the same way a failed scan does.
-    if (process.env.DISK_STATE === 'reviewFailed') {
+    if (process.env.DISK_STATE === 'reviewFailed' || process.env.DISK_STATE === 'reviewCancelled') {
+      const cancelled = process.env.DISK_STATE === 'reviewCancelled'
       return json(res, 200, {
         ...diskView(),
-        review: { state: 'failed', ms: 3000, total: 5, reviewed: 2, changed: 2, failed: 3, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 } },
-        job: { id: 'job-disk', state: 'failed', total: 5, done: 2, changed: 2, failed: 3, ms: 3000, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 }, errors: ['the host llm service is not available'] },
+        review: { state: cancelled ? 'cancelled' : 'failed', ms: 3000, total: 5, reviewed: 2, changed: 2, failed: cancelled ? 0 : 3, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 } },
+        job: { id: 'job-disk', state: cancelled ? 'cancelled' : 'failed', total: 5, done: 2, changed: 2, failed: cancelled ? 0 : 3, ms: 3000, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 }, errors: cancelled ? [] : ['the host llm service is not available'] },
       })
     }
     if (process.env.DISK_STATE === 'upgradedDanger') {

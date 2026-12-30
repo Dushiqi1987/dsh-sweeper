@@ -2508,6 +2508,53 @@ async function openPage(url) {
 }
 
 
+// ── a failed review that was already billed must say what it cost ────────────
+// REVIEW_FAIL=1: /review answers 502 with a usage record; the provider charged
+// the attempt even though the stream dropped before an answer arrived.
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 38
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), REVIEW_FAIL: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('failed review replay server did not start on ' + port)
+      page = await openPage(`http://127.0.0.1:${port}/?mode=tab&tab=review&stop=9000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      let shown = ''
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('让模型复核')) break; await wait(100) }
+      await wait(500)
+      const ran = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '让模型复核'); if (!b) return 'no button'; b.click(); return 'ok' })()")
+      ok(ran === 'ok', 'the failed review replay offers 让模型复核: ' + ran)
+      let body = ''
+      for (let i = 0; i < 100; i++) {
+        body = await text()
+        if (body.includes('复核没有完成')) break
+        await wait(100)
+      }
+      ok(body.includes('复核没有完成'), 'a failed review still shows the error card: ' + (body.match(/[^\n]*没有完成[^\n]*/) || ['missing'])[0])
+      ok(body.includes('本次已消耗 1,100 tokens'), 'a failed review shows the tokens already spent: ' + (body.match(/[^\n]*已消耗[^\n]*/) || ['missing'])[0])
+      ok(body.includes('输入 900') && body.includes('输出 200'), 'the failed-review bill splits input and output tokens')
+      ok(body.includes('已经计费'), 'the failed review says the spent tokens are billed')
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: failed review usage needs Node 21+ (WebSocket)')
+  }
+}
+
+
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')
   process.exit(1)

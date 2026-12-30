@@ -1511,3 +1511,15 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，25 个 `test/*.mjs` 全部 exit 0。
 - 本轮改动文件：`lib/index.js`、`test/disk-seen.mjs`（新增）、`README.md`、`docs/verification.md`。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
+## 模型复核失败时丢掉已经计费的 tokens（2026-12-30）
+
+- 现象：模型复核在流中断、超时或回答解析失败时，错误卡只说「复核没有完成」，不显示已经花掉的用量。宿主其实已经把 `usage` 块送来了，但 `lib/review.js` 在 `await call.stream()` 抛错时直接从 catch 抛出，`usageTotal` 的累加放在成功循环之后，丢掉了这次（以及此前重试）已上报的 input/output tokens；`/review` 的 502 响应也没有 `usage`，于是页面只能把它当成 0 费用。
+- 修复：`lib/review.js` 在失败 catch 里先把 `acc.usage` 计入 `usageTotal`（按 input/output/total/reasoning 四项），把 `{ ...usageTotal }` 和 `attempts` 挂到抛出的错误（超时新建的 Error 也带同样的账单）；`parseVerdict` 失败包出来的 Error 也挂上 `usage` 与 `attempts`。`lib/index.js` 的 `/review` 502 响应增加 `usage: err.usage || null`。客户端新增 `reviewErrUsage` 状态，`runReview` 开始或重扫时清空，失败时从 `err.data.usage` 取值传给 `ModelPanel`；错误卡在「复核没有完成」下显示「本次已消耗 N tokens（输入 X / 输出 Y）；即使复核没有完成，这部分也已经计费。」，没有 usage 时不显示。
+- 回归测试：`test/review.mjs` 新增 `failCtx`，断言流报 usage 后 `terminalFailure`、回答无法解析、以及先 `max-tokens` 重试再一次失败时，错误上的 usage 分别保留、累计（两次尝试合计 4,900 input / 150 output / 5,050 total）并带 `attempts: 2`。`test/routes.mjs` 的假 LLM 支持先报 usage 再以 `finish error` 结束，断言 `/review` 返回 502 时 `body.usage.totalTokens === 1100`、input 900 / output 200，且 `state.reviewing` 已清掉。`test/browser/server.mjs` 新增 `REVIEW_FAIL=1` 返回 502 + usage；`test/browser/check.mjs` 新增 PORT+38 回放：点「让模型复核」等错误卡，断言正文出现「复核没有完成」「本次已消耗 1,100 tokens」「输入 900」「输出 200」「已经计费」。
+- 先红：`node test/review.mjs` → exit 1，**5 条失败**（失败流 usage、失败流 input/output 计数、解析失败 usage、重试合计、重试 attempts）；`node test/routes.mjs` → exit 1，1 条 `FAIL a failed review 502 carries the tokens already spent`；Node 24 `test/browser/check.mjs` → `exit=1 PASS=277 FAIL=3`（token 消耗文案缺失两条、以及拆分的 input/output 提示缺失）。
+- 修后：`node test/review.mjs` → `review OK`（26 ✓ / 0 ✗）、`node test/routes.mjs` → `routes OK`（0 FAIL）；Node 24 `test/browser/check.mjs` → **280 PASS / 0 FAIL**、`tab regression check OK`、exit 0（首跑全量曾有一次旧的深度清理列表刷新时序断言 FAIL，独立复跑与最终复跑均 280 PASS / 0 FAIL，与本次改动无关）。
+- 反向验证：备份三处修好的源码到 `..\.tmp` 后 `git checkout -- lib/review.js lib/index.js lib/client.js`（保留新测试）→ `review.mjs` 又 5 条失败、`routes.mjs` 又 1 条失败；恢复后只 `git checkout -- lib/client.js` → `check.mjs` 又 `PASS=277 FAIL=3`，恢复备份后全绿。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，25 个 `test/*.mjs` 全部 exit 0；Node 24 浏览器回放 280 PASS / 0 FAIL。
+- 本轮改动文件：`lib/review.js`、`lib/index.js`、`lib/client.js`、`test/review.mjs`、`test/routes.mjs`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。

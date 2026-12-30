@@ -258,7 +258,7 @@ K x44          → 留着
 | 临时目录根 | `os.tmpdir()`，并且**整根不扫**，只认其中的 `dsh-spill-*` |
 | 模型 | 目标机器的 `agentDefaultModel.currentSelection()` |
 
-`lib/paths.js` 统一处理分隔符、大小写、盘符与 POSIX 路径，Windows / macOS / Linux 走同一套判断。
+`lib/paths.js` 统一处理分隔符、大小写、盘符、UNC 网络共享与 POSIX 路径，Windows / macOS / Linux 走同一套判断。UNC 路径的 `\\server\share` 前缀会被保留（`rootOf()` 返回共享根），不会被当成相对路径。
 
 在别人的电脑上装：
 
@@ -376,6 +376,12 @@ node test/browser/check.mjs        # 需要本机有 Chrome/Edge，或 CHROME=<p
   `refusedRoot()` 里只认 `C:` 的 `/^[a-z]:$/`，于是 C 盘根被当普通目录扫描，会列出 `C:\Program Files\…`
   等系统目录里的文件并当成候选。现在用 `normKey()` 归一化后的键判断整盘根，这些写法都返回
   「a whole drive is not a cleanup target」的警告，不再产生任何候选行。
+- **UNC 路径不再被压成相对路径**：`normKey()` 以前把 UNC 开头两个 `\` 压成一个，随后把整条网络共享路径判成
+  相对路径并返回 `null`，于是一轮里多个 UNC 根被去重成第一条（`splitRoots` 只剩第一个）、`rootOf()` 为空、
+  `isInside()` 永远为假，根边界与保护目录的判断也随之失效。现在只在 UNC 前缀之后合并重复分隔符，`normKey()`
+  统一正反斜杠和大小写但保留 `\\server\share` 前缀（含 `//server/share` 写法），`rootOf()` 返回共享根
+  （`\\server\share\`），`depthOf()` 按共享根计数，`isInside()` 不跨共享。`test/paths.mjs` 和 `test/disk.mjs`
+  的 `splitRoots` 都有回归断言。
 - **读不全会说**：一段对话的事件超过 20 万条时只读前面一部分，摘要里会写明这一点，会话行显示
   「日志过长，只读了前面一部分」，不会让模型（或你）以为整段都看过了。
 - **分不清就不动**：拿不到「正在运行」的会话列表时分不清哪段是闲置的，深度清理直接停手并说明原因，

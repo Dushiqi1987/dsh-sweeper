@@ -1523,3 +1523,15 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，25 个 `test/*.mjs` 全部 exit 0；Node 24 浏览器回放 280 PASS / 0 FAIL。
 - 本轮改动文件：`lib/review.js`、`lib/index.js`、`lib/client.js`、`test/review.mjs`、`test/routes.mjs`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
+## UNC 路径被归一成 null（2026-12-30）
+
+- 现象：`normKey()` 先执行 `replace(/\\{2,}/g, '\\')`，把 UNC 路径开头的 `\\server\share\…` 压成 `\server\share\…`；`isAbsPath()` 随即判它不是绝对路径，`normKey()` 返回 `null`。同一轮里多个 UNC 根在 `splitRoots()` 去重只剩第一条，`rootOf()` 返回空串，`depthOf()` 把 server/share 当普通目录段，`isInside()` 永远为假；同一网络共享路径在扫描结果里也只留第一行，根边界和保护目录的判断对 UNC 失效。修前 probe：`normKey('\\\\filesrv\\share\\a.txt') === null`、`rootOf(...) === ''`、`depthOf(...) === 3`、`isInside(...) === false`。
+- 修复：`lib/paths.js` 新增接受正反斜杠的 `WIN_UNC` 与 `uncRootOf(s)`（返回 `\\server\share\`）。`normKey()` 在 Windows 上先把 `/` 换成 `\`，记下是否以 `\\` 开头，合并重复的 `\` 后给 UNC 补回前导 `\\`；根识别统一走 `uncRootOf()`。`rootOf()` 对 UNC 返回共享根，`depthOf()` 按共享根计算，`isInside()` 不再把不同 share 当成同一棵树。
+- 回归测试：`test/paths.mjs` 引入 `rootOf`，新增 7 个断言：正斜杠 UNC 也绝对、`normKey` 保留前缀并统一分隔符/大小写（不混 share、共享根与尾分隔符同 key）、`rootOf` 返回共享根、`depthOf` 从共享根算 1、`isInside` 不跨 share。`test/disk.mjs` 的 Windows 分支加 `splitRoots(['\\\\filesrv\\share', '\\\\filesrv\\other', '\\\\FILESRV\\SHARE\\'])`，断言留下 2 个 root 且第二个是 other。
+- 先红：修前 `node test/paths.mjs` exit 1，6 条 FAIL（正斜杠绝对、normKey 保留、normKey 统一、rootOf、depthOf=3、isInside）；共享根同 key 那条起初只比较两个 null，后来加强为必须等于 `\\filesrv\share\`。按真实后果新增的 `test/disk.mjs` 断言在旧代码上 exit 1：`two UNC share roots are not collapsed into one by dedupe [{"take":["\\\\filesrv\\share"],"extra":[]}]`。
+- 修后：`node test/paths.mjs` exit 0、`paths pass OK`；probe `normKey('//filesrv/share/a.txt') === '\\filesrv\\share\\a.txt'`、`rootOf(...) === '\\filesrv\\share\\'`、`depthOf(...) === 1`，同 share 的 `isInside` 为真，跨 share 为假；`node test/disk.mjs` exit 0、`disk OK`。
+- 反向验证：备份修好的 `lib/paths.js` 到 `..\.tmp\paths.unc.fixed.js`，`git checkout -- lib/paths.js` → `node test/paths.mjs` exit 1（同 6 条 FAIL）、`node test/disk.mjs` exit 1（`take` 只剩 `\\filesrv\share`）；恢复备份后两套分别 exit 0（`paths pass OK` / `disk OK`）。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`、`node scripts/selfcheck.mjs` → `self-check OK`，25 个 `test/*.mjs` 全部 exit 0；Node 24 `node test/browser/check.mjs` → **280 PASS / 0 FAIL**、`tab regression check OK`、exit 0。
+- 本轮改动文件：`lib/paths.js`、`test/paths.mjs`、`test/disk.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。

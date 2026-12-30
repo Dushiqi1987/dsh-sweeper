@@ -1214,8 +1214,9 @@ try {
         await slowPage.close()
       }
 
-      // 2) A move the host refuses: the toast is an error (red, "move to trash
-      //    failed" in front), not a green success notice.
+      // 2) A genuine host failure: the toast is an error (red, "move to trash
+      //    failed" in front), not a green success notice. A stale token is not
+      //    a failure — the two scenarios below require it to reload instead.
       await openMove(PORT + 17, 'deleteFails')
       const failPage = await openPage(`http://127.0.0.1:${PORT + 17}/?mode=disk&stop=6000`)
       try {
@@ -1236,10 +1237,84 @@ try {
           if (info && info.text.includes('移到回收站失败')) break
           await wait(100)
         }
-        ok(!!info && info.text.includes('移到回收站失败：磁盘列表已经过期（可能重新扫描过），重新扫描再看'), 'a refused move is toasted with "failed" in front and the reason: ' + (info ? info.text : 'no toast'))
-        ok(!!info && info.color === info.danger && info.color !== info.success, 'a refused move is drawn in the error colour, not the success green: ' + (info ? info.color + ' vs danger ' + info.danger + ' / success ' + info.success : 'no toast'))
+        ok(!!info && info.text.includes('移到回收站失败：simulated host failure'), 'a genuine move failure is toasted with "failed" in front and the reason: ' + (info ? info.text : 'no toast'))
+        ok(!!info && info.color === info.danger && info.color !== info.success, 'a genuine move failure is drawn in the error colour, not the success green: ' + (info ? info.color + ' vs danger ' + info.danger + ' / success ' + info.success : 'no toast'))
       } finally {
         await failPage.close()
+      }
+
+      // 3) Another tab rescanned the disk while this one was showing the old
+      //    list. The host's 409 stale is not a dead-end: reload its status and
+      //    drop the row that is no longer there, instead of showing an error
+      //    and leaving the stale list in place.
+      await openMove(PORT + 40, 'deleteStale')
+      const staleDelPage = await openPage(`http://127.0.0.1:${PORT + 40}/?mode=disk&stop=6000`)
+      try {
+        const bodyText = async () => String(await staleDelPage.evaluate('document.body ? document.body.innerText : ""'))
+        let text = ''
+        for (let i = 0; i < 100; i++) { text = await bodyText(); if (text.includes('msi9f2')) break; await wait(100) }
+        ok(text.includes('msi9f2'), 'the stale-delete scenario starts with the old row on the page')
+        await staleDelPage.evaluate("(() => { const b = [...document.querySelectorAll('input[type=checkbox]')].find((x) => !x.getAttribute('aria-label')); if (b) b.click(); return 'ok' })()")
+        await staleDelPage.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站'); if (b) b.click(); return 'ok' })()")
+        await staleDelPage.evaluate("(() => { const d = document.querySelector('[role=dialog]'); const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === '移到回收站'); if (b) b.click(); return 'ok' })()")
+        let info = null
+        for (let i = 0; i < 60; i++) {
+          info = await staleDelPage.evaluate(`(() => {
+            const t = document.querySelector('.sw-toast')
+            if (!t) return null
+            const probe = (color) => { const d = document.createElement('div'); d.style.borderLeft = '3px solid ' + color; document.body.appendChild(d); const c = getComputedStyle(d).borderLeftColor; d.remove(); return c }
+            return { text: t.textContent, color: getComputedStyle(t).borderLeftColor, danger: probe('var(--dsw-alias-state-error-primary, #d33b3b)'), success: probe('var(--dsw-alias-state-success-primary, #2f9e5f)') }
+          })()`)
+          if (info && info.text.includes('这份磁盘列表在别处刷新过了')) break
+          await wait(100)
+        }
+        ok(!!info && info.text.includes('这份磁盘列表在别处刷新过了，已重新载入最新列表。'), 'a stale disk delete reloads instead of reporting a failed move: ' + (info ? info.text : 'no toast'))
+        ok(!!info && info.color !== info.danger && info.color !== info.success, 'a stale disk delete is an informational warning, not the failure red: ' + (info ? info.color + ' vs danger ' + info.danger : 'no toast'))
+        let after = ''
+        for (let i = 0; i < 40; i++) { after = await bodyText(); if (!after.includes('msi9f2')) break; await wait(100) }
+        ok(!after.includes('msi9f2'), 'the stale delete reloads the new status: the file another tab moved is gone from the page')
+        const dlgAfter = await staleDelPage.evaluate("(() => document.querySelector('[role=dialog]') ? 'open' : 'closed')()")
+        ok(dlgAfter === 'closed', 'the stale delete closes its confirmation dialog: ' + dlgAfter)
+      } finally {
+        await staleDelPage.close()
+      }
+
+      // 4) The same race on the model-description button: its review POST gets
+      //    409 stale. The page has to clear the would-be error and reload the
+      //    new scan, not keep showing rows that no longer exist.
+      await openMove(PORT + 41, 'reviewStale')
+      const staleRevPage = await openPage(`http://127.0.0.1:${PORT + 41}/?mode=disk&stop=6000`)
+      try {
+        const bodyText = async () => String(await staleRevPage.evaluate('document.body ? document.body.innerText : ""'))
+        let text = ''
+        for (let i = 0; i < 100; i++) { text = await bodyText(); if (text.includes('msi9f2')) break; await wait(100) }
+        ok(text.includes('msi9f2'), 'the stale-review scenario starts with the old row on the page')
+        const clicked = await staleRevPage.evaluate(`(() => {
+          const c = [...document.querySelectorAll('.sw-card')].find((x) => x.innerText.includes('让模型给每个文件写一句说明'))
+          const b = c && [...c.querySelectorAll('button')].find((x) => x.textContent.includes('模型说明'))
+          if (!b) return 'no button'
+          b.click()
+          return b.textContent.trim()
+        })()`)
+        ok(clicked !== 'no button', 'the model-description button is there to get a stale response: ' + clicked)
+        let info = null
+        for (let i = 0; i < 60; i++) {
+          info = await staleRevPage.evaluate(`(() => {
+            const t = document.querySelector('.sw-toast')
+            if (!t) return null
+            const probe = (color) => { const d = document.createElement('div'); d.style.borderLeft = '3px solid ' + color; document.body.appendChild(d); const c = getComputedStyle(d).borderLeftColor; d.remove(); return c }
+            return { text: t.textContent, color: getComputedStyle(t).borderLeftColor, danger: probe('var(--dsw-alias-state-error-primary, #d33b3b)'), success: probe('var(--dsw-alias-state-success-primary, #2f9e5f)') }
+          })()`)
+          if (info && info.text.includes('这份磁盘列表在别处刷新过了')) break
+          await wait(100)
+        }
+        ok(!!info && info.text.includes('这份磁盘列表在别处刷新过了，已重新载入最新列表。'), 'a stale disk review reloads instead of showing an error: ' + (info ? info.text : 'no toast'))
+        let after = ''
+        for (let i = 0; i < 40; i++) { after = await bodyText(); if (!after.includes('msi9f2')) break; await wait(100) }
+        ok(!after.includes('msi9f2'), 'the stale review reloads the new status: the file another tab moved is gone from the page')
+        ok(!after.includes('磁盘列表已经过期'), 'the stale review does not leave the old error message on the page')
+      } finally {
+        await staleRevPage.close()
       }
     } catch (e) {
       fails.push(String(e && e.message ? e.message : e))

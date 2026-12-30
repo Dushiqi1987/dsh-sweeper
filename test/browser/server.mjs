@@ -252,6 +252,11 @@ const CROWD_ROWS = Array.from({ length: DISK_CROWD }, (_, i) => ({
   note: '', reason: '', reviewed: false, dir: false, deletable: true,
 }))
 let DISK_REVIEWING = process.env.DISK_REVIEWING === '1' || process.env.DISK_STATE === 'upgradedDanger'
+// `DISK_STATE=deleteStale` / `reviewStale`: another tab rescanned first and
+// rotated the token, so the first action answers 409 stale. The next
+// /disk/status already holds the new list (the first row is gone), which lets
+// the replay tell whether the page actually re-read it.
+let DISK_STALE_SHOWN = false
 // `DISK_STATE=upgradedDanger`: a review that is still running marks one of the
 // chosen files dangerous after the confirm dialog has already been opened.
 let DISK_UPGRADED = false
@@ -656,6 +661,16 @@ const server = http.createServer(async (req, res) => {
     if (FRESH) {
       return json(res, 200, { ...diskView(), rows: [], scannedAt: null, tiers: { safe: { count: 0, bytes: 0 }, moderate: { count: 0, bytes: 0 }, danger: { count: 0, bytes: 0 } }, warnings: [] })
     }
+    if (DISK_STALE_SHOWN && (process.env.DISK_STATE === 'deleteStale' || process.env.DISK_STATE === 'reviewStale')) {
+      const view = diskView()
+      return json(res, 200, {
+        ...view,
+        token: 'disk-replay-token-after-stale',
+        rows: view.rows.filter((r) => r.key !== 'disk:c:\\users\\me\\appdata\\local\\temp\\msi9f2.tmp'),
+        tiers: { ...view.tiers, safe: { count: DISK_TIERS.safe.count - 1, bytes: DISK_TIERS.safe.bytes - 73400320 } },
+        review: null,
+      })
+    }
     // A scan whose only row is a folder (node_modules is listed for context,
     // never offered for deletion). There is no file for the model to describe.
     if (process.env.DISK_STATE === 'dirsOnly') {
@@ -718,6 +733,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/plugins/dsh-sweeper/disk/review' && req.method === 'POST') {
     SEEN.review += 1
+    if (process.env.DISK_STATE === 'reviewStale') {
+      DISK_STALE_SHOWN = true
+      return json(res, 409, { error: 'this disk list is out of date; scan again', stale: true })
+    }
     if (process.env.DISK_STATE === 'dirsOnly') return json(res, 409, { error: 'nothing scanned yet' })
     if (DISK_REVIEWING) return json(res, 409, { error: 'a disk review is already running' })
     const mode = url.searchParams.get('reviewState') || (process.env.DISK_STATE || '')
@@ -728,9 +747,13 @@ const server = http.createServer(async (req, res) => {
   if (p === '/plugins/dsh-sweeper/disk/cancel') return json(res, 200, { cancelled: true })
   if (p === '/plugins/dsh-sweeper/disk/delete' && req.method === 'POST') {
     const body = JSON.parse(String(await new Promise((r) => { let d = ''; req.on('data', (c) => { d += c }); req.on('end', () => r(d)) })) || '{}')
+    if (process.env.DISK_STATE === 'deleteStale') {
+      DISK_STALE_SHOWN = true
+      return json(res, 409, { error: 'this disk list is out of date; scan and review again', stale: true })
+    }
     // A move the host refuses: the page has to show it as an error (red, with
     // "moved to trash failed" in front), not as a green notice.
-    if (process.env.DISK_STATE === 'deleteFails') return json(res, 409, { error: 'this disk list is out of date; scan and review again', stale: true })
+    if (process.env.DISK_STATE === 'deleteFails') return json(res, 500, { error: 'simulated host failure' })
     // A move that takes its time: /progress answers with a running 'move'
     // report while the POST is still in flight.
     if (process.env.DISK_STATE === 'slowMove') {

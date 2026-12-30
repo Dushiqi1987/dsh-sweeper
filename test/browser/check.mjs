@@ -2647,6 +2647,58 @@ async function openPage(url) {
 }
 
 
+// ── a short host connection blip must not turn a running pass into 已中断 ─────
+// DEEP_STATUS_FLAKY=3: after one good answer the next three /deep/status polls
+// get HTTP 500, then real answers resume. The host never lost the paid pass;
+// the page must keep polling and eventually show the real completed result.
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 39
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), DEEP_STATUS_FLAKY: '3' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('flaky deep status replay server did not start on ' + port)
+      page = await openPage(`http://127.0.0.1:${port}/?mode=deep&stop=12000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      let body = ''
+      let sawRetry = false
+      let sawLost = false
+      let finished = false
+      let retryLine = ''
+      for (let i = 0; i < 140; i++) {
+        body = await text()
+        if (body.includes('暂时连不上后台，正在自动重试')) {
+          sawRetry = true
+          if (!retryLine) retryLine = (body.match(/[^\n]*重试[^\n]*/) || [''])[0]
+        }
+        if (body.includes('已中断') || body.includes('这次分析的进度已经看不到了')) sawLost = true
+        if (body.includes('重新分析') && body.includes('实际约 10,200 tokens（输入 9,000 / 输出 1,200）')) { finished = true; break }
+        await wait(100)
+      }
+      ok(sawRetry, 'a short deep-status outage says it is retrying without calling the pass interrupted: ' + (retryLine || 'no retrying hint'))
+      ok(!sawLost, 'a brief deep-status outage never marks the running pass interrupted')
+      ok(finished, 'the section recovers after the status endpoint returns and shows the completed result')
+      ok(sawRetry && !body.includes('暂时连不上后台，正在自动重试'), 'the retrying hint disappears after the next good status arrives')
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: a brief deep-status outage needs Node 21+ (WebSocket)')
+  }
+}
+
+
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')
   process.exit(1)

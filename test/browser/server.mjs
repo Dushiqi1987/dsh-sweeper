@@ -15,6 +15,11 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 let STALE = process.env.STALE || ''
 let START_STALE = process.env.START_STALE === '1'
 let REVIEW_STALE = process.env.REVIEW_STALE === '1'
+// REVIEW_PARTIAL=1: the model's auto-clean list has two safe files; the host
+// moves one and leaves the other in place because it changed after the scan.
+// The verdicts cannot be re-fetched, so the review view has to keep saying
+// that the auto cleanup was only partly done — including after the toast.
+const REVIEW_PARTIAL = process.env.REVIEW_PARTIAL === '1'
 // A stopped review leaves notes on some files and nothing on the rest; the
 // page should offer to finish the rest instead of re-reading everything.
 let RESUME = process.env.RESUME === '1'
@@ -556,6 +561,21 @@ const server = http.createServer(async (req, res) => {
     if (REVIEW_STALE) { REVIEW_STALE = false; return json(res, 409, { error: 'the report changed while the model was reading it; nothing was moved', stale: true }) }
     console.log('review hit', new Date().toISOString(), JSON.stringify(req.headers).slice(0,120))
     if (process.env.REAL && REAL_REVIEW) return json(res, 200, REAL_REVIEW)
+    if (REVIEW_PARTIAL) {
+      const auto = REPORT.items.filter((i) => i.tier === 'safe').slice(0, 2)
+      const moved = auto.slice(0, 1)
+      for (const it of moved) { PURGED.add(it.key); PURGED.add(it.path) }
+      return json(res, 200, {
+        model: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }, ms: 9600,
+        reviewed: REPORT.items.length, skipped: 0, attempts: 1, tiers: REPORT.tiers,
+        usage: { inputTokens: 8000, outputTokens: 2700, totalTokens: 10700 },
+        auto,
+        asks: [], kept: [], unknown: [], moved: moved.map((i) => i.key), movedBytes: moved.reduce((n, i) => n + i.size, 0),
+        failed: [{ path: auto[1].path, reason: 'changed size since the scan' }],
+        extra: { sweep: [], optional: [], rejected: [], hints: 0, moved: [], movedBytes: 0 },
+        scannedAt: REPORT.scannedAt,
+      })
+    }
     if (ASK_KEEP) {
       const items = askItems()
       return json(res, 200, {

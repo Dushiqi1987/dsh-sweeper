@@ -2446,6 +2446,68 @@ async function openPage(url) {
 }
 
 
+// ── a review auto-clean that skipped a file must not be announced as done ───
+// REVIEW_PARTIAL=1: the model marks two safe files for automatic cleanup; the
+// host moves one and leaves the other because its size changed after the scan.
+// The page used to show a green "模型判定完成：自动清理 1 项" and never
+// mention the file that was left behind (review.failed was not rendered).
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 37
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), REVIEW_PARTIAL: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('partial review replay server did not start on ' + port)
+      page = await openPage(`http://127.0.0.1:${port}/?mode=tab&tab=review&stop=9000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      let shown = ''
+      for (let i = 0; i < 100; i++) { shown = await text(); if (shown.includes('让模型复核')) break; await wait(100) }
+      await wait(500)
+      const ran = await page.evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '让模型复核'); if (!b) return 'no button'; b.click(); return 'ok' })()")
+      ok(ran === 'ok', 'the partial review replay offers 让模型复核: ' + ran)
+      let ui = null
+      for (let i = 0; i < 100; i++) {
+        ui = await page.evaluate(`(() => { const t = document.querySelector('.sw-toast'); return { toast: t ? t.textContent : '', tone: t ? getComputedStyle(t).borderLeftColor : '', body: document.body ? document.body.innerText : '' } })()`)
+        if (ui.toast.includes('模型判定完成')) break
+        await wait(100)
+      }
+      ok(ui.toast.includes('1 个跳过'), 'a review whose auto-clean skipped a file says so in the toast: ' + (ui.toast || 'no toast'))
+      ok(ui.toast.includes('扫描之后文件大小变了'), 'the review toast names why the file was left in place: ' + (ui.toast || 'no toast'))
+      ok(ui.tone !== 'rgb(63, 185, 80)' && ui.tone !== '', 'a partly failed review cleanup uses a warning colour: ' + ui.tone)
+      ok(/已移入回收站\s*1 项/.test(ui.body), 'the moved stat still counts only the file that really moved: ' + (ui.body.match(/已移入回收站[\s\S]{0,24}/) || ['missing'])[0].replace(/\s+/g, ' '))
+      ok(/1 个文件没有移动/.test(ui.body) && ui.body.includes('扫描之后文件大小变了'), 'the review view keeps the skipped file notice after the toast: ' + (ui.body.match(/[^\n]*没有移动[^\n]*/) || ['missing'])[0])
+      await page.evaluate(`(() => {
+        const b = [...document.querySelectorAll('[role=tab]')].find((x) => x.textContent.includes('扫描结果'))
+        if (b) b.click()
+        return 'ok'
+      })()`)
+      let reportText = ''
+      for (let i = 0; i < 60; i++) {
+        reportText = await text()
+        if (reportText.includes('graph-restore.ts') && !reportText.includes('launch-p4b.ps1')) break
+        await wait(100)
+      }
+      ok(reportText.includes('probe.sh') && !reportText.includes('launch-p4b.ps1'), 'the skipped file stays in the report while the moved one is gone: ' + (reportText.match(/launch-p4b\.ps1|probe\.sh/g) || ['none']).join(', '))
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: partial review toast needs Node 21+ (WebSocket)')
+  }
+}
+
+
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')
   process.exit(1)

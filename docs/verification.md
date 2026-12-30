@@ -1513,6 +1513,18 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 本轮改动文件：`lib/client.js`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 深度分析轮询短暂失败被误判成「已中断」（2026-12-31）
+
+- 现象：深度分析在跑时，页面每轮问一次 `/deep/status`。只要连续三次请求失败（网络抖动或宿主短暂回 500），`lib/client.js` 的轮询 catch 就会调用 `lose('连不上后台，这次分析的进度已经看不到了（DSH 可能正在重启）。')`：把 `deepJob.state` 写成 `lost`、停止继续轮询，页面顶部显示「已中断」错误卡。但三次请求没回来不等于宿主丢了任务——真实的分析可能还在跑甚至已经完成。后台确实忘掉任务（`/deep/status` 回 `{ job: null }`）才是「已中断」。
+- 修复：客户端新增独立的暂态状态 `deepRetrying`；轮询 catch 只累计 `fails`，到三次就 `setDeepRetrying(true)`，不再调用 `lose`、不把 `deepJob.state` 改成 `lost`、仍按原节奏轮询；下一次 `/deep/status` 成功就清零并 `setDeepRetrying(false)`。真正 `{ job: null }` 的 `lose()` 路径保持不变（并清掉暂态提示），`startDeep` 开始新分析时也清零。`DeepPanel` 在运行区多显示一条 `warn` 色提示「暂时连不上后台，正在自动重试… 已返回的进度先保留。」，恢复后提示消失；`deepErr` 错误卡不会因为暂态失败而弹出。
+- 浏览器回放：`test/browser/server.mjs` 新增 `DEEP_STATUS_FLAKY=N` 环境变量：`/deep/start` 重置 `deepStatusSeen` 与 `deepStatusFails`，`/deep/status` 首次正常、之后 N 次回 500 `temporary deep status outage`，再正常推进（所以任务本身始终在跑，最终完成）。`test/browser/check.mjs` 新增 PORT+39 回放：带 `DEEP_STATUS_FLAKY=3` 打开 `?mode=deep&stop=12000`，轮询页面直到看到「暂时连不上后台，正在自动重试… 已返回的进度先保留。」（不能看到「已中断」或「这次分析的进度已经看不到了」），然后断言最终仍出现完成结果（「重新分析」「实际约 10,200 tokens（输入 9,000 / 输出 1,200）」）且重试提示已消失。最后一条断言同时要求 `sawRetry`，防止从未看到提示时假绿。
+- 先红：Node 24 `test/browser/check.mjs` → `exit=1`，新增场景 3 条 FAIL（`a short deep-status outage says it is retrying without calling the pass interrupted: 已中断`、`a brief deep-status outage never marks the running pass interrupted`、`the section recovers after the status endpoint returns and shows the completed result`），其余旧检查通过；随后把「提示消失」断言也加上 `sawRetry &&`，再用旧代码反向验证时 4 条新断言全部红。
+- 修后：`node --check lib\client.js test\browser\check.mjs` 通过；Node 24 `test/browser/check.mjs` → **296 PASS / 0 FAIL**、`tab regression check OK`、exit 0，4 条新断言全绿。
+- 反向验证：把修好的 `lib/client.js` 备份到 `..\.tmp\client.deepflaky.fixed.js` 后 `git checkout -- lib/client.js`（保留新 mock 和断言）→ `exit=1`、`4 check(s) failed`，4 条新断言全部复现；恢复备份后重跑 → **296 PASS / 0 FAIL**、`tab regression check OK`、exit 0。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`（98 mapped）、`node scripts/selfcheck.mjs` → `self-check OK`，25 个 `test/*.mjs` 全部 exit 0，Node 24 浏览器回放 296 PASS / 0 FAIL。
+- 本轮改动文件：`lib/client.js`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
 ## 磁盘「继续看」把已看过数量重复累加（2026-12-30）
 
 - 现象：`/disk/scan` 带 `more:true` 走「继续看后面的文件（跳过已看过的）」时，`ignore` 是上一轮的 `state.disk.seen`，而 `state.disk.rows` 已经包含前几批的全部行；接口随后执行 `state.disk.seen = ignore.concat(state.disk.rows.map((r) => r.key))`，把旧 seen 与合并后的全部行（含旧行）再拼一次。600 项之后再看 40 项，`/disk/status` 的 `seen` 变 1240、页面显示「累计看过 1240 项」，实际只列了 640 个文件；重复还会写进磁盘状态文件，每看一批就多一层，填到保存上限后可能截掉真正看过的 key。

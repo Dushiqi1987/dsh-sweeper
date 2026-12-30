@@ -35,6 +35,12 @@ let FRESH = false
 // on mount instead of showing an empty tab.
 let KEEP_JOB = process.env.KEEP_JOB === '1'
 let lostPolls = 0
+// DEEP_STATUS_FLAKY=N: after the first good /deep/status answer for a started
+// pass, the next N polls answer 500 and then the real status resumes. The paid
+// job itself never stopped — only this page's connection to the host blinked.
+const DEEP_STATUS_FLAKY = Math.max(0, Number(process.env.DEEP_STATUS_FLAKY) || 0)
+let deepStatusSeen = 0
+let deepStatusFails = 0
 // ?progress=1 keeps a running move visible so the page's strip can be read.
 let PROGRESS = process.env.PROGRESS === '1'
 // Set while a `DISK_STATE=slowMove` delete is in flight, so /progress can
@@ -419,6 +425,8 @@ const server = http.createServer(async (req, res) => {
     SEEN.start += 1
     if (START_STALE) { START_STALE = false; return json(res, 409, { error: 'this list is out of date because the report was refreshed elsewhere; scanning again', stale: true }) }
     start = Date.now(); polls = 0
+    deepStatusSeen = 0
+    deepStatusFails = 0
     const n = REAL ? realSessions.length : SESSIONS.length
     const est = (REAL ? realSessions : SESSIONS).reduce((a, s) => a + (s.estTokens || 0), 0)
     return json(res, 202, { jobId: 'job-harness', sessions: n, estTokens: est, concurrency: 4 })
@@ -426,6 +434,10 @@ const server = http.createServer(async (req, res) => {
   // LOST=1 simulates the host forgetting a running job — exactly what happens
   // after a DSH restart, which is also what a plugin reload is.
   if (p === '/plugins/dsh-sweeper/deep/status') {
+    if (DEEP_STATUS_FLAKY > 0 && start && deepStatusSeen > 0 && deepStatusFails < DEEP_STATUS_FLAKY) {
+      deepStatusFails += 1
+      return json(res, 500, { error: 'temporary deep status outage' })
+    }
     // The page gets one status carrying the running rows, then the host forgets
     // them: that is the sequence a plugin reload produces.
     if (LOST === '1' && start) {
@@ -434,6 +446,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { job: null })
     }
     if (!start && KEEP_JOB) return json(res, 200, { job: keptJob() })
+    if (start) deepStatusSeen += 1
     return json(res, 200, { job: start ? status() : null })
   }
   if (p === '/plugins/dsh-sweeper/deep/cancel') return json(res, 200, { ok: true })

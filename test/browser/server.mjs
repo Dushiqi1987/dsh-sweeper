@@ -20,6 +20,8 @@ let REVIEW_STALE = process.env.REVIEW_STALE === '1'
 // The verdicts cannot be re-fetched, so the review view has to keep saying
 // that the auto cleanup was only partly done — including after the toast.
 const REVIEW_PARTIAL = process.env.REVIEW_PARTIAL === '1'
+// REVIEW_FAIL=1: the provider billed the review but the stream failed.
+const REVIEW_FAIL = process.env.REVIEW_FAIL === '1'
 // A stopped review leaves notes on some files and nothing on the rest; the
 // page should offer to finish the rest instead of re-reading everything.
 let RESUME = process.env.RESUME === '1'
@@ -559,6 +561,13 @@ const server = http.createServer(async (req, res) => {
   if (p === '/plugins/dsh-sweeper/review' && req.method === 'POST') {
     SEEN.review += 1
     if (REVIEW_STALE) { REVIEW_STALE = false; return json(res, 409, { error: 'the report changed while the model was reading it; nothing was moved', stale: true }) }
+    if (REVIEW_FAIL) {
+      return json(res, 502, {
+        error: 'model review failed: model call failed: connection dropped',
+        usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100, reasoningTokens: 30 },
+        trace: { types: { usage: 1, finish: 1 }, finish: { kind: 'error' }, error: 'connection dropped' },
+      })
+    }
     console.log('review hit', new Date().toISOString(), JSON.stringify(req.headers).slice(0,120))
     if (process.env.REAL && REAL_REVIEW) return json(res, 200, REAL_REVIEW)
     if (REVIEW_PARTIAL) {

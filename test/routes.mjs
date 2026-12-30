@@ -25,6 +25,8 @@ const routes = new Map()
 let releaseReview = null
 const reviewGate = new Promise((resolve) => { releaseReview = resolve })
 let reviewReply = 'K i1'
+let reviewUsage = null
+let reviewEndsInError = false
 const web = {
   register(def) {
     routes.set(def.path, def.handler)
@@ -48,6 +50,14 @@ const ctx = {
             config: {},
             stream: async function* () {
               await reviewGate
+              if (reviewUsage) {
+                yield { type: 'usage', usage: reviewUsage }
+                reviewUsage = null
+              }
+              if (reviewEndsInError) {
+                yield { type: 'finish', reason: { kind: 'error', failure: { message: 'connection dropped' } } }
+                return
+              }
               yield { type: 'text-delta', text: reviewReply }
             },
           }
@@ -213,6 +223,27 @@ const extraDelete = await post('/plugins/dsh-sweeper/delete', { token: refresh.b
 check('a kept model proposal can still be cleaned after the rescan', extraDelete.status === 200 && !!extraDelete.body && (extraDelete.body.moved || []).includes(hintKey) && (extraDelete.body.refused || []).length === 0, extraDelete)
 check('cleaning the kept proposal moves the file it names', !existsSync(hintFile), extraDelete.body)
 rmSync(hintDir, { recursive: true, force: true })
+
+// The provider reported usage before the stream failed. A 502 is honest about
+// the review failing, but it must also carry the tokens that were already
+// spent; the page cannot recover that number on its own.
+state.token = 'failed-review-token'
+state.report = {
+  scannedAt: Date.now(),
+  items: [{
+    key: 'usage-key', path: 'C:/tmp/usage.tmp', name: 'usage.tmp', tier: 'safe', kind: 'temp', size: 12,
+    mtime: Date.now(), ageDays: 2, uses: 0, refs: 0, failed: false, reasons: ['tmp'], origin: 'fixture',
+  }],
+  hints: [],
+  tiers: { safe: { count: 1, bytes: 12 }, unsure: { count: 0, bytes: 0 } },
+}
+reviewUsage = { inputTokens: 900, outputTokens: 200, totalTokens: 1100, reasoningTokens: 30 }
+reviewEndsInError = true
+const usageFailed = await post('/plugins/dsh-sweeper/review', { token: 'failed-review-token', autoDelete: false })
+check('a model review that fails after usage still answers 502', usageFailed.status === 502, usageFailed)
+check('a failed review 502 carries the tokens already spent', !!(usageFailed.body && usageFailed.body.usage) && usageFailed.body.usage.totalTokens === 1100 && usageFailed.body.usage.inputTokens === 900 && usageFailed.body.usage.outputTokens === 200, usageFailed.body)
+check('the review flag is cleared after a usage-bearing 502', state.reviewing === false, state.reviewing)
+reviewEndsInError = false
 rmSync(testHome, { recursive: true, force: true })
 
 if (failures > 0) {

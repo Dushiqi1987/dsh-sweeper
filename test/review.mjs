@@ -171,6 +171,76 @@ const budgetCtx = (answerSecond) => {
   ok(!!err && /output budget/i.test(err.message), 'a hopeless budget failure says why', err && err.message)
 }
 
+// A failed review is still a billed review when the provider has already
+// reported usage (a dropped stream, or an answer the parser cannot read).
+// The error has to carry the usage so the host can tell the user what it cost.
+const failCtx = (streams) => {
+  let attempts = 0
+  return {
+    get(name) {
+      if (name === 'llm') {
+        return {
+          prepareCall: async () => {
+            const chunks = streams[Math.min(attempts, streams.length - 1)]
+            attempts += 1
+            return {
+              config: { provider: 'test', model: 'test-model' },
+              stream: async function* () { for (const chunk of chunks) yield chunk },
+            }
+          },
+        }
+      }
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-model' }) }
+      return null
+    },
+  }
+}
+
+{
+  const item = { key: 'D:\\tmp\\failed-usage.bin', path: 'D:\\tmp\\failed-usage.bin', size: 10, tier: 'unsure', ageDays: 40, uses: 0, failed: false }
+  const ctx = failCtx([[
+    { type: 'usage', usage: { inputTokens: 4000, outputTokens: 50, totalTokens: 4050 } },
+    { type: 'text-delta', text: 'D i1 | 删除' },
+    { type: 'finish', reason: { kind: 'error', failure: { message: 'connection dropped' } } },
+  ]])
+  let err = null
+  try { await review(ctx, { items: [item], hints: [] }) } catch (e) { err = e }
+  ok(!!err && /connection dropped|model call failed/i.test(err.message), 'a stream failure still reports its error', err && err.message)
+  ok(!!err && !!err.usage && err.usage.totalTokens === 4050, 'a stream that fails after reporting usage keeps the bill on the error', err && err.usage)
+  ok(!!err && !!err.usage && err.usage.inputTokens === 4000 && err.usage.outputTokens === 50, 'the failed stream keeps input and output token counts', err && err.usage)
+}
+
+{
+  const item = { key: 'D:\\tmp\\failed-parse.bin', path: 'D:\\tmp\\failed-parse.bin', size: 10, tier: 'unsure', ageDays: 40, uses: 0, failed: false }
+  const ctx = failCtx([[
+    { type: 'usage', usage: { inputTokens: 700, outputTokens: 70, totalTokens: 770 } },
+    { type: 'text-delta', text: 'this is not a verdict' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ]])
+  let err = null
+  try { await review(ctx, { items: [item], hints: [] }) } catch (e) { err = e }
+  ok(!!err && !!err.usage && err.usage.totalTokens === 770, 'an unreadable answer keeps its bill on the error', err && err.usage)
+}
+
+{
+  const item = { key: 'D:\\tmp\\failed-retry.bin', path: 'D:\\tmp\\failed-retry.bin', size: 10, tier: 'unsure', ageDays: 40, uses: 0, failed: false }
+  const ctx = failCtx([
+    [
+      { type: 'usage', usage: { inputTokens: 4000, outputTokens: 60, totalTokens: 4060 } },
+      { type: 'finish', reason: { kind: 'max-tokens' } },
+    ],
+    [
+      { type: 'usage', usage: { inputTokens: 900, outputTokens: 90, totalTokens: 990 } },
+      { type: 'text-delta', text: 'D i1 | 删除' },
+      { type: 'finish', reason: { kind: 'error', failure: { message: 'connection dropped' } } },
+    ],
+  ])
+  let err = null
+  try { await review(ctx, { items: [item], hints: [] }) } catch (e) { err = e }
+  ok(!!err && !!err.usage && err.usage.inputTokens === 4900 && err.usage.outputTokens === 150, 'a failed retry sums the bill from every attempt', err && err.usage)
+  ok(!!err && !!err.usage && err.usage.totalTokens === 5050 && err.attempts === 2, 'the failed review says how many attempts it made', err && { usage: err.usage, attempts: err.attempts })
+}
+
 if (failures) {
   console.log('\n' + failures + ' check(s) failed')
   process.exit(1)

@@ -3,7 +3,7 @@
 // workspace wipe. These assertions cover the shapes that actually show up in
 // session logs (mixed separators, trailing slashes, dot/space suffixes, UNC).
 
-import { WIN, isAbsPath, normKey, tidyPath, dirOf, baseOf, joinPath, depthOf, isInside } from '../lib/paths.js'
+import { WIN, isAbsPath, normKey, tidyPath, dirOf, baseOf, joinPath, depthOf, isInside, rootOf } from '../lib/paths.js'
 
 const fails = []
 const check = (name, ok, detail) => {
@@ -15,6 +15,7 @@ if (WIN) {
   check('drive path is absolute', isAbsPath('C:\\a'))
   check('forward slashes are absolute too', isAbsPath('C:/a'))
   check('UNC is absolute', isAbsPath('\\\\server\\share\\x'))
+  check('UNC with forward slashes is absolute too', isAbsPath('//server/share/x'))
   check('relative path is not absolute', !isAbsPath('a\\b'))
   check('POSIX-only path is not absolute on Windows', !isAbsPath('/home/u'))
 
@@ -23,6 +24,12 @@ if (WIN) {
   check('normKey keeps the drive root', normKey('D:\\') === 'd:\\', normKey('D:\\'))
   check('normKey strips trailing dots and spaces', normKey('D:\\a\\b. ') === 'd:\\a\\b', normKey('D:\\a\\b. '))
   check('normKey rejects relative paths', normKey('a\\b') === null)
+  check('normKey keeps a UNC path instead of collapsing its leading pair', normKey('\\\\filesrv\\share\\a.txt') === '\\\\filesrv\\share\\a.txt', normKey('\\\\filesrv\\share\\a.txt'))
+  check('normKey unifies UNC separators and case, but not shares', normKey('//FILESRV/share/A.TXT') === '\\\\filesrv\\share\\a.txt' && normKey('\\\\filesrv\\other\\a.txt') !== normKey('\\\\filesrv\\share\\a.txt'), normKey('//FILESRV/share/A.TXT'))
+  check('a UNC share root and its trailing-separator spelling are the same key', normKey('\\\\filesrv\\share') === '\\\\filesrv\\share\\' && normKey('\\\\filesrv\\share\\') === '\\\\filesrv\\share\\', normKey('\\\\filesrv\\share\\'))
+  check('rootOf returns the UNC share root, not an empty string', rootOf('\\\\filesrv\\share\\a.txt') === '\\\\filesrv\\share\\', rootOf('\\\\filesrv\\share\\a.txt'))
+  check('depthOf counts below the UNC share root', depthOf('\\\\filesrv\\share\\a.txt') === 1, depthOf('\\\\filesrv\\share\\a.txt'))
+  check('isInside works for UNC paths and does not cross shares', isInside('\\\\filesrv\\share\\folder\\a.txt', '\\\\filesrv\\share\\folder') && !isInside('\\\\filesrv\\share\\a.txt', '\\\\filesrv\\other') && !isInside('\\\\filesrv\\share2\\a.txt', '\\\\filesrv\\share'))
 
   check('isInside is true for a child', isInside('D:\\a\\b\\c', 'D:\\a\\b'))
   check('isInside is true with a trailing separator on either side', isInside('D:\\a\\b\\', 'D:\\a\\b') && isInside('D:\\a\\b', 'D:\\a\\b\\'))

@@ -192,6 +192,9 @@ const check = (name, ok, detail) => {
         wholeDrive.rows.length === 0 && wholeDrive.warnings.some((w) => /whole drive/.test(w.reason)),
         JSON.stringify({ rows: wholeDrive.rows.length, warnings: wholeDrive.warnings }))
     }
+    const uncRoots = splitRoots(['\\\\filesrv\\share', '\\\\filesrv\\other', '\\\\FILESRV\\SHARE\\'])
+    check('two UNC share roots are not collapsed into one by dedupe',
+      uncRoots.take.length === 2 && uncRoots.take[1] === '\\\\filesrv\\other', JSON.stringify(uncRoots))
   }
   const split = splitRoots([join(ROOT, 'a'), join(ROOT, 'b'), join(ROOT, 'c'), join(ROOT, 'd'), join(ROOT, 'e')])
   check('a scan takes four folders and names the rest', split.take.length === 4 && split.extra.length === 1 && /e$/.test(split.extra[0]))

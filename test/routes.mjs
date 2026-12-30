@@ -243,6 +243,32 @@ const usageFailed = await post('/plugins/dsh-sweeper/review', { token: 'failed-r
 check('a model review that fails after usage still answers 502', usageFailed.status === 502, usageFailed)
 check('a failed review 502 carries the tokens already spent', !!(usageFailed.body && usageFailed.body.usage) && usageFailed.body.usage.totalTokens === 1100 && usageFailed.body.usage.inputTokens === 900 && usageFailed.body.usage.outputTokens === 200, usageFailed.body)
 check('the review flag is cleared after a usage-bearing 502', state.reviewing === false, state.reviewing)
+
+// The disk reviewer uses the same provider path. If it fails after the host
+// already reported usage, the status page must still show what was spent.
+state.disk.token = 'disk-usage-token'
+state.disk.rows = [{
+  key: 'disk-usage-row', path: 'C:/tmp/disk-usage.tmp', size: 12, mtime: Date.now(),
+  tier: 'safe', ruleTier: 'safe', note: '', reviewed: false, dir: false,
+}]
+reviewUsage = { inputTokens: 900, outputTokens: 200, totalTokens: 1100, reasoningTokens: 0 }
+reviewEndsInError = true
+const diskStarted = await post('/plugins/dsh-sweeper/disk/review', { token: 'disk-usage-token', concurrency: 1 })
+check('a disk review starts', diskStarted.status === 202, diskStarted.body)
+let diskAfter = null
+for (let i = 0; i < 100; i++) {
+  const status = await get('/plugins/dsh-sweeper/disk/status')
+  if (status.body && status.body.job && status.body.job.state !== 'running') { diskAfter = status.body; break }
+  await wait(20)
+}
+check('a failed disk review still reports the tokens already spent',
+  !!diskAfter && diskAfter.job.state === 'done' && diskAfter.job.failed === 1 && !!diskAfter.job.usage &&
+  diskAfter.job.usage.totalTokens === 1100 && diskAfter.job.usage.inputTokens === 900 && diskAfter.job.usage.outputTokens === 200,
+  diskAfter && diskAfter.job)
+check('the disk review summary also keeps the tokens already spent',
+  !!diskAfter && !!diskAfter.review && diskAfter.review.state === 'done' && diskAfter.review.failed === 1 &&
+  !!diskAfter.review.usage && diskAfter.review.usage.totalTokens === 1100,
+  diskAfter && diskAfter.review)
 reviewEndsInError = false
 rmSync(testHome, { recursive: true, force: true })
 

@@ -1513,6 +1513,18 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 本轮改动文件：`lib/client.js`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 深度分析开始前等待规划时列表被重扫，旧 token 仍启动了付费分析（2026-12-31）
+
+- 现象：`/deep/start` 一开始调用 `requireToken(body)`，随后用 `await planDeepFresh(...)` 读会话日志并 `stat()`；这期间另一个标签页重扫会轮换 `state.token`，但处理函数只在进入时检查过一次 token。规划返回后它仍会缓存这份计划、创建 `deepJob`、调用 `runDeep` 并开始调用模型，最后回 202；旧页面发送的明明是已经作废的 token。规划途中盘上变动有 `deepPlanGen` 复查，但 token 换了一份报告却没人复查。
+- 修复：`lib/index.js` 的 `/deep/start` 在 `await planDeepFresh(...)` 所在的计划分支之后、使用 `plan` 之前（`const cap = ...` 之前）再调用一次 `requireToken(body)`。此时 token 已过期就抛 409 `{ stale: true }`；它发生在写回 `deepPlan`、创建 `deepJob` 和调用 `runDeep` 之前，不会计费；外层 `finally` 仍会把 `deepStarting` 清掉，客户端收到 stale 409 后按已有逻辑自动重扫。
+- 回归测试：`test/deep-plan-race.mjs` 新增第三个场景并给假 LLM 加 `paidCalls`（在 `prepareCall` 里递增）。它沿用第二个场景的 gated `session-b` 持久化，用 `refresh:true` 开始 `/deep/start`，等两个 session 都被读到（第二个还卡在 gate）时把 `state.token` 从 `T` 改成 `rotated-token` 再放行；断言响应 409 且 `body.stale === true`，并且 `/deep/status` 仍是上一轮已完成的同一个 job、不是新的 running job，`paidCalls === 0`。
+- 先红：不加修复跑 `node test/deep-plan-race.mjs` → exit 1，2 条新增断言失败：`a token rotated while /deep/start awaited the plan is rejected`（实际 202，带 `jobId`、`replanned:true`）和 `a stale start leaves no running paid job`（新 job `state:"running"`，`paidCalls:1`）。
+- 修后：`node test/deep-plan-race.mjs` → `deep-plan-race OK`、exit 0（12 条 ok）。初次修后有一条断言曾把上一场景已完成 job 误当成「新 job 还在」，改为允许同一个已完成 job 保留、只禁止新 job 且要求 `paidCalls === 0` 后通过。
+- 反向验证：备份修好的 `lib/index.js` 到 `..\.tmp\index.deep-start-token.fixed.js`，`git checkout -- lib/index.js`（保留新测试）→ 同样 2 条 FAIL、exit 1；恢复备份 → `deep-plan-race OK`、exit 0。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`（98 mapped）、`node scripts/selfcheck.mjs` → `self-check OK`，25 个 `test/*.mjs` 全部 exit 0；Node 24 `PORT=8900` 的 `test/browser/check.mjs` → **296 PASS / 0 FAIL**、`tab regression check OK`、exit 0。
+- 本轮改动文件：`lib/index.js`、`test/deep-plan-race.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
 ## 深度分析轮询短暂失败被误判成「已中断」（2026-12-31）
 
 - 现象：深度分析在跑时，页面每轮问一次 `/deep/status`。只要连续三次请求失败（网络抖动或宿主短暂回 500），`lib/client.js` 的轮询 catch 就会调用 `lose('连不上后台，这次分析的进度已经看不到了（DSH 可能正在重启）。')`：把 `deepJob.state` 写成 `lost`、停止继续轮询，页面顶部显示「已中断」错误卡。但三次请求没回来不等于宿主丢了任务——真实的分析可能还在跑甚至已经完成。后台确实忘掉任务（`/deep/status` 回 `{ job: null }`）才是「已中断」。

@@ -44,6 +44,7 @@ const routes = new Map()
 const web = { register(def) { routes.set(def.path, def.handler); return () => routes.delete(def.path) } }
 const old = Date.now() - 30 * 24 * 3600 * 1000
 let openCalls = 0
+let paidCalls = 0
 let releaseB
 const gateB = new Promise((resolve) => { releaseB = resolve })
 let gateB2 = null
@@ -86,6 +87,7 @@ const ctx = {
     if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-model' }) }
     if (name === 'llm') return {
       async prepareCall() {
+        paidCalls += 1
         return { config: {}, async *stream() { yield { type: 'text-delta', text: 'K i1\n' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
       },
     }
@@ -183,6 +185,38 @@ try {
   }
   const ids = st.body && st.body.job ? st.body.job.sessions.map((s) => s.id) : []
   check('the started pass does not include the session whose file was moved', ids.length === 1 && ids[0] === 'session-b', ids)
+
+  // Third scenario: a plan is computed asynchronously. If another tab rescans
+  // while /deep/start is awaiting that plan, the request still carries the old
+  // token. It must be rejected after the await, before any model call is paid
+  // for or a job replaces the current one.
+  const previousJobId = st.body && st.body.job ? st.body.job.id : null
+  const fileD = join(workDir, 'race-d.tmp')
+  writeFileSync(fileD, 'd')
+  const keyD = normKey(fileD)
+  fileForA = fileD
+  state.token = 'T'
+  state.report = {
+    items: [{ key: keyD, path: fileD, tier: 'safe', kind: 'written', size: 1, mtime: Date.now() }],
+    hints: [], tiers: { safe: { count: 1, bytes: 1 }, unsure: { count: 0, bytes: 0 } },
+    stats: { candidates: 1, kinds: { written: 1 } }, scannedAt: Date.now(),
+  }
+  state.byKey = new Map(state.report.items.map((it) => [it.key, it]))
+  gateB2 = new Promise((resolve) => { releaseB2 = resolve })
+  openCalls = 0
+  paidCalls = 0
+  const staleStart = post('/plugins/dsh-sweeper/deep/start', { token: 'T', consent: true, refresh: true, maxSessions: 1, concurrency: 1, agent: false })
+  for (let i = 0; i < 200 && openCalls < 2; i++) await wait(5)
+  check('the token-race start reached the second session while the first was already read', openCalls === 2, openCalls)
+  state.token = 'rotated-token'
+  releaseB2()
+  const rejected = await staleStart
+  const afterRejected = await get('/plugins/dsh-sweeper/deep/status')
+  const afterRejectedJob = afterRejected.body && afterRejected.body.job
+  check('a token rotated while /deep/start awaited the plan is rejected', rejected.status === 409 && rejected.body && rejected.body.stale === true, rejected.body)
+  check('a stale start leaves no running paid job',
+    (!afterRejectedJob || (afterRejectedJob.id === previousJobId && afterRejectedJob.state !== 'running')) && paidCalls === 0,
+    { job: afterRejectedJob, paidCalls })
 } finally {
   rmSync(testHome, { recursive: true, force: true })
   rmSync(workDir, { recursive: true, force: true })

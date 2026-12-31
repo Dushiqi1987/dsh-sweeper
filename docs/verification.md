@@ -1513,6 +1513,18 @@ const expect = Array.isArray(checks) ? checks : ((checks && checks.expect) || []
 - 本轮改动文件：`lib/client.js`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
 - 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
 
+## 磁盘状态轮询偶发失败后，红色报错一直留在页面（2026-12-31）
+
+- 现象：磁盘复核进行中，`lib/client.js` 的 `loadDisk` 每 1.5 秒轮询一次 `/disk/status`。一次偶发 500（或短暂断网）会走 catch 的 `setDiskErr(humanError(err))`；下一次成功轮询只 `setDisk(d)`，从不清掉 `diskErr`。结果是复核仍在跑、列表已经恢复，页面顶部却永久留着红色的 `temporary disk status outage`，看起来像整个插件坏了。这次错误与扫描/复核动作自己报的失败混在同一个 `diskErr` 状态里，无法只清掉临时轮询错误。
+- 修复：新增独立的 `diskPollErr` 状态，`loadDisk` 成功时 `setDiskPollErr(null)`、失败时只写它；`DiskPanel` 的 `err` 为 `diskErr || diskPollErr`，动作错误和临时轮询错误分开。重载过期列表、选文件夹、扫描开始、模型复核开始时同时清掉两种错误；动作失败的 `setDiskErr` 不受影响，成功轮询不会误清掉「扫描/复核失败」说明。
+- 浏览器回放：`test/browser/server.mjs` 新增 `DISK_STATUS_FLAKY=N`（配合 `DISK_REVIEWING=1`）：第一次成功的运行中 `/disk/status` 之后，接下来 N 次返回 500 `{ error: 'temporary disk status outage' }`，随后恢复真实运行中状态。`test/browser/check.mjs` 在 PORT+42 新增回放：等红字出现 → 等下一次成功状态把这条红字清掉 → 等三档标题仍在、磁盘列表没有消失。新增 3 条断言。
+- 先红：Node 24 `test/browser/check.mjs` → `exit=1 PASS=298 FAIL=1`，唯一红的是 `the disk error clears on the next good status poll (the review never stopped)`；新断言中「错误确实显示」与「恢复后列表仍在」都通过（说明复现的是错误残留，不是没有轮询）。
+- 修后：Node 24 `test/browser/check.mjs` → **299 PASS / 0 FAIL**、`tab regression check OK`、exit 0。
+- 反向验证：备份修好的 `lib/client.js` 到 `..\.tmp\disk-status-client.fixed.js` 后 `git checkout -- lib/client.js`（保留新 mock 与断言）→ `exit=1 PASS=298 FAIL=1`，同一新断言再次红；恢复备份后全绿。
+- 全量：`node scripts/preflight.mjs` → `cross-platform guards OK (12 test files + 11 lib files)`、`node test/messages.mjs` → `messages pass OK`（98 mapped）、`node scripts/selfcheck.mjs` → `self-check OK`，25 个 `test/*.mjs`（Node 24）全部 exit 0，Node 24 浏览器回放 **299 PASS / 0 FAIL**。
+- 本轮改动文件：`lib/client.js`、`test/browser/server.mjs`、`test/browser/check.mjs`、`README.md`、`docs/verification.md`。
+- 宿主自测：发布并重载后见本轮最终记录（`selftest-out.json` 的 `error: null` 与各步 ok 作回归；本轮无新增宿主路由）。
+
 ## 深度分析开始前等待规划时列表被重扫，旧 token 仍启动了付费分析（2026-12-31）
 
 - 现象：`/deep/start` 一开始调用 `requireToken(body)`，随后用 `await planDeepFresh(...)` 读会话日志并 `stat()`；这期间另一个标签页重扫会轮换 `state.token`，但处理函数只在进入时检查过一次 token。规划返回后它仍会缓存这份计划、创建 `deepJob`、调用 `runDeep` 并开始调用模型，最后回 202；旧页面发送的明明是已经作废的 token。规划途中盘上变动有 `deepPlanGen` 复查，但 token 换了一份报告却没人复查。

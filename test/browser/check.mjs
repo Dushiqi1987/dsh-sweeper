@@ -2699,6 +2699,55 @@ async function openPage(url) {
 }
 
 
+// ── a short blip in the disk-status poll must not leave an old error banner ───
+// DISK_REVIEWING=1 keeps the mock review running; DISK_STATUS_FLAKY=1 makes
+// the poll after the first good status fail once. The job never stopped, so
+// once /disk/status answers again the red error must disappear with the list.
+{
+  if (typeof WebSocket === 'function' && typeof fetch === 'function') {
+    const port = PORT + 42
+    let srv = null
+    let page = null
+    try {
+      srv = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), DISK_REVIEWING: '1', DISK_STATUS_FLAKY: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let ready = false
+      srv.stdout.on('data', (b) => { if (String(b).includes('ready http')) ready = true })
+      for (let i = 0; i < 80 && !ready; i++) await wait(100)
+      if (!ready) throw new Error('disk status flake replay server did not start on ' + port)
+      page = await openPage(`http://127.0.0.1:${port}/?mode=disk&stop=12000`)
+      const text = async () => String(await page.evaluate('document.body ? document.body.innerText : ""'))
+      let sawError = false
+      let errorLine = ''
+      let recovered = false
+      let body = ''
+      for (let i = 0; i < 160; i++) {
+        body = await text()
+        if (body.includes('temporary disk status outage')) {
+          sawError = true
+          if (!errorLine) errorLine = (body.match(/[^\n]*outage[^\n]*/) || [''])[0]
+        }
+        if (sawError && !body.includes('temporary disk status outage')) { recovered = true; break }
+        await wait(100)
+      }
+      ok(sawError, 'a failed disk-status poll shows the connection error: ' + (errorLine || 'never shown'))
+      ok(recovered, 'the disk error clears on the next good status poll (the review never stopped)')
+      ok(body.includes('随便删') && body.includes('适中') && body.includes('危险'), 'the disk rows remain visible after the recovered status')
+    } catch (e) {
+      fails.push(String(e && e.message ? e.message : e))
+      console.log('FAIL ' + e.message)
+    } finally {
+      if (page) await page.close()
+      if (srv) srv.kill()
+    }
+  } else {
+    console.log('SKIP: disk status poll recovery needs Node 21+ (WebSocket)')
+  }
+}
+
+
 if (fails.length) {
   console.log('\n' + fails.length + ' check(s) failed')
   process.exit(1)

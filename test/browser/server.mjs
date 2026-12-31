@@ -41,6 +41,12 @@ let lostPolls = 0
 const DEEP_STATUS_FLAKY = Math.max(0, Number(process.env.DEEP_STATUS_FLAKY) || 0)
 let deepStatusSeen = 0
 let deepStatusFails = 0
+// DISK_STATUS_FLAKY=N (with DISK_REVIEWING=1): after the first good status for
+// a running disk review, the next N polls answer 500 and then the real status
+// resumes. The disk job never stopped — only the page's poll blinked.
+const DISK_STATUS_FLAKY = Math.max(0, Number(process.env.DISK_STATUS_FLAKY) || 0)
+let diskStatusSeen = 0
+let diskStatusFails = 0
 // ?progress=1 keeps a running move visible so the page's strip can be read.
 let PROGRESS = process.env.PROGRESS === '1'
 // Set while a `DISK_STATE=slowMove` delete is in flight, so /progress can
@@ -668,6 +674,10 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ...diskView(), roots: EMPTY_ROOTS ? DEFAULT_ROOTS : diskView().roots, ms: 900 })
   }
   if (p === '/plugins/dsh-sweeper/disk/status') {
+    if (DISK_STATUS_FLAKY > 0 && diskStatusSeen > 0 && diskStatusFails < DISK_STATUS_FLAKY) {
+      diskStatusFails += 1
+      return json(res, 500, { error: 'temporary disk status outage' })
+    }
     if (EMPTY_ROOTS) {
       return json(res, 200, { ...diskView(), rows: [], scannedAt: null, deeper: 0, warnings: [], tiers: { safe: { count: 0, bytes: 0 }, moderate: { count: 0, bytes: 0 }, danger: { count: 0, bytes: 0 } } })
     }
@@ -738,6 +748,7 @@ const server = http.createServer(async (req, res) => {
       })
     }
     if (!DISK_REVIEWING) return json(res, 200, diskView())
+    diskStatusSeen += 1
     return json(res, 200, {
       ...diskView(),
       review: { state: 'running', ms: 4200, total: 5, reviewed: 2, changed: 2, failed: 0, usage: { inputTokens: 900, outputTokens: 200, totalTokens: 1100 } },
